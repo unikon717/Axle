@@ -1,0 +1,15 @@
+[movement]
+enabled = true
+stepUp = true
+sprintSpeed = 6.0600000000000005
+peakSpeedMultiplier = 1.6
+entryFriction = 0.02
+peakFriction = 0.05
+brakeFriction = 0.6
+
+[apex]
+wallTraversal = true
+mantleBoost = true
+climbUpSpeed = 2.0
+mantleBoostSpeed = 9.1
+mantleTicks = 6

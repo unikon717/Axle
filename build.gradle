@@ -1,0 +1,149 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = 'dev.unikon.axle'
+version = mod_version
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    accessTransformers.from(file("src/main/resources/META-INF/accesstransformer.cfg"))
+    version = neo_version
+    runs {
+        client { client() }
+        server { server(); programArgument '--nogui' }
+    }
+    mods { axle { sourceSet sourceSets.main } }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('processResources') {
+    inputs.property 'mod_version', project.version
+    filesMatching('META-INF/neoforge.mods.toml') { expand mod_version: project.version }
+}
+
+tasks.register('physicsTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.SlidePhysicsTest'
+}
+tasks.named('check') { dependsOn 'physicsTest' }
+tasks.register('apexPhysicsTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.ApexTraversalPhysicsTest'
+}
+tasks.register('hopAndSlideTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.HopAndSlideTuningTest'
+}
+tasks.register('fixedAirCeilingTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.FixedAirCeilingTest'
+}
+tasks.named('check') { dependsOn 'apexPhysicsTest', 'hopAndSlideTest', 'fixedAirCeilingTest' }
+
+
+tasks.named('jar', Jar) {
+    archiveFileName = "axle-${project.version}-mc1.21.1-neoforge.jar"
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest.attributes('Implementation-Title': 'Axle Beta 1.0.6',
+            'Implementation-Version': project.version, 'FMLModType': 'MOD')
+    from('LICENSE')
+}
+
+tasks.register('bunnyHopSlowdownTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.BunnyHopSlowdownTest'
+}
+tasks.named('check') { dependsOn 'bunnyHopSlowdownTest' }
+tasks.register('visualAndSlideTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.VisualAndSlideTest'
+}
+tasks.named('check') { dependsOn 'visualAndSlideTest' }
+
+tasks.register('networkSafetyTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.NetworkSafetyTest'
+}
+tasks.named('check') { dependsOn 'networkSafetyTest' }
+
+// Deterministic differential checks for the primitive hot path and the preview.
+tasks.register('hotPathRegressionTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.HotPathRegressionTest'
+}
+tasks.named('check') { dependsOn 'hotPathRegressionTest' }
+
+// A real airborne episode must obey air-strafe budgets without deleting
+// external velocity impulses (knockback, pistons or other mods).
+tasks.register('airMomentumSafetyTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.AirMomentumSafetyTest'
+}
+tasks.named('check') { dependsOn 'airMomentumSafetyTest' }
+
+// Client prediction versus authoritative snapshot ordering, including ACK wraps.
+tasks.register('snapshotOrderingTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.SnapshotOrderingTest'
+}
+tasks.named('check') { dependsOn 'snapshotOrderingTest' }
+
+tasks.register('kneeMeshTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.KneeMeshTest'
+}
+tasks.named('check') { dependsOn 'kneeMeshTest' }
+
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+
+tasks.register('movementEnvironmentTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.MovementEnvironmentTest'
+}
+tasks.named('check') { dependsOn 'movementEnvironmentTest' }
+tasks.register('traversalRigTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.TraversalRigTest'
+}
+tasks.named('check') { dependsOn 'traversalRigTest' }
+tasks.register('capeAnchorTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.CapeAnchorTest'
+    if (project.hasProperty('punchyCapeJar')) {
+        classpath += files(project.property('punchyCapeJar'))
+        args 'punchy'
+        if (project.hasProperty('taczCapeJar')) args project.property('taczCapeJar')
+    }
+}
+tasks.named('check') { dependsOn 'capeAnchorTest' }
+tasks.register('directionAndBoostTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.DirectionAndBoostTest'
+}
+tasks.named('check') { dependsOn 'directionAndBoostTest' }
+
+tasks.register('ledgeProbeTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.movement.LedgeProbeTest'
+}
+tasks.named('check') { dependsOn 'ledgeProbeTest' }

@@ -1,0 +1,4 @@
+# Omni sprint uses the existing omni.properties file and /omni command.
+autoSprint = true
+cameraTilt = true
+slideFovExtra = 0.06

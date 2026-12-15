@@ -1,0 +1,3 @@
+Axle Beta 1.0.11 uses the active block sound set for slide contacts, climbing and grabbing.
+Both slide attacks and both seamless glides are original procedural sounds made with tools/foley/slide.py.
+Ordinary mantles use the game's landing sounds. Mantle Boost retains its amethyst cue.

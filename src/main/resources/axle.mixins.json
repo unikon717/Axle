@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.unikon.axle.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["PlayerMixin", "LivingEntityMixin", "EntityMixin"],
+  "client": ["client.FirstPersonPoseMixin", "client.PlayerModelMixin", "client.KneeModelPartMixin", "client.CapeAttachmentMixin", "client.EnhancedVisionSprintMixin", "client.PresenceFootstepsMixin", "client.WorldFovMixin", "client.ActionCameraMixin", "client.SprintInputMixin", "client.LocalSprintMixin",
+    "client.VanillaSprintJumpMixin", "client.PunchyCapeScopeMixin", "client.PunchyPoseMixin"],
+  "injectors": {"defaultRequire": 1}
+}
+

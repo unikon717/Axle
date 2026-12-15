@@ -1,0 +1,12 @@
+{
+  "slide_glide": {
+    "sounds": ["axle:slide_glide_1", "axle:slide_glide_2"]
+  },
+  "slide_friction": {
+    "subtitle": "subtitles.axle.slide",
+    "sounds": [
+      "axle:slide_friction_1",
+      "axle:slide_friction_2"
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="axle"
+version="${mod_version}"
+displayName="Axle Beta 1.0.11"
+authors="Unikon"
+description='''
+Chain slides, air strafes, wall jumps and mantles while carrying momentum across terrain.
+Uses the existing sprint, sneak and jump controls. No new key bindings.
+'''
+
+[[mixins]]
+config="axle.mixins.json"
+
+[[dependencies.axle]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.200,21.2)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.axle]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"
