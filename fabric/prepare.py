@@ -28,6 +28,8 @@ mix['package']='dev.unikon.axlefab.mixin'
 mix['client']=[m for m in mix['client'] if m not in ('client.FirstPersonPoseMixin','client.EnhancedVisionSprintMixin','client.PresenceFootstepsMixin')]
 mix['client']+=['client.FabricHands','client.FabricInput','client.FabricFov','client.FabricHud','client.FabricCamera']
 mix['mixins'].append('FabricFall')
+if mc in ('26.3', '26.4'):
+    mix['client'].append('client.ShaderStackMixin')
 (resources/'axle-fabric.mixins.json').write_text(json.dumps(mix,indent=2))
 version=re.search(r'mod_version=([^\n]+)',(base.parent/'gradle.properties').read_text())[1].strip()
 meta=dict(schemaVersion=1,id="axle",version=version,name="Axle",authors=["Unikon"],license="MIT",
@@ -46,6 +48,11 @@ def write(name,s):
     p=src/(name+'.java')
     p.parent.mkdir(exist_ok=True,parents=True)
     p.write_text(s.replace('dev.unikon.axle.', 'dev.unikon.axlefab.').replace('package dev.unikon.axle;', 'package dev.unikon.axlefab;'),encoding='utf8')
+if mc in ('26.3', '26.4'):
+    compiler = 'com.mojang.renderpearl.frontend.shaders' if mc == '26.3' else 'com.mojang.blaze3d.pipeline'
+    write('mixin/client/ShaderStackMixin', (base/'src/ShaderStackMixin.java').read_text(encoding='utf8')
+          .replace('com.mojang.blaze3d.pipeline', compiler))
+    write('client/ShaderWorkerStack', (base/'src/ShaderWorkerStack.java').read_text(encoding='utf8'))
 for name in ['Axle','client/AxleClient','config/Config']:
     s=(base/'src'/(name.split('/')[-1]+'.java')).read_text()
     if mapped:s=s.replace('serverboundPlay()', 'playC2S()').replace('clientboundPlay()', 'playS2C()')
