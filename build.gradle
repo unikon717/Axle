@@ -3,24 +3,27 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 
+apply from: 'gradle/targets.gradle'
+
 group = 'dev.unikon.axle'
 version = mod_version
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(targetJava)
 
 neoForge {
     accessTransformers.from(file("src/main/resources/META-INF/accesstransformer.cfg"))
-    version = neo_version
+    version = targetNeo
     runs {
-        client { client() }
-        server { server(); programArgument '--nogui' }
+        client { client(); gameDirectory = file("run/$mc/client") }
+        server { server(); gameDirectory = file("run/$mc/server"); programArgument '--nogui' }
     }
     mods { axle { sourceSet sourceSets.main } }
 }
 
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.named('processResources') {
+    inputs.property 'target', mc
     inputs.property 'mod_version', project.version
-    filesMatching('META-INF/neoforge.mods.toml') { expand mod_version: project.version }
+    filesMatching('META-INF/neoforge.mods.toml') { expand mod_version: project.version, mc: mc, neoRange: neoRange, loader: loaderMin }
 }
 
 tasks.register('physicsTest', JavaExec) {
@@ -48,10 +51,10 @@ tasks.named('check') { dependsOn 'apexPhysicsTest', 'hopAndSlideTest', 'fixedAir
 
 
 tasks.named('jar', Jar) {
-    archiveFileName = "axle-${project.version}-mc1.21.1-neoforge.jar"
+    archiveFileName = "axle-${project.version}-mc${mc}-neoforge.jar"
     preserveFileTimestamps = false
     reproducibleFileOrder = true
-    manifest.attributes('Implementation-Title': 'Axle Beta 1.0.6',
+    manifest.attributes('Implementation-Title': 'Axle',
             'Implementation-Version': project.version, 'FMLModType': 'MOD')
     from('LICENSE')
 }
@@ -147,3 +150,8 @@ tasks.register('ledgeProbeTest', JavaExec) {
     mainClass = 'dev.unikon.axle.movement.LedgeProbeTest'
 }
 tasks.named('check') { dependsOn 'ledgeProbeTest' }
+
+// Regression suites use JavaExec main classes, not a JUnit discovery engine.
+tasks.named('test') {
+    if (GradleVersion.current() >= GradleVersion.version('9.0')) delegate.failOnNoDiscoveredTests.set(false)
+}

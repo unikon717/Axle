@@ -11,6 +11,9 @@ public final class KneeMeshTest {
     private record V(float x,float y,float z,float u,float v,float nx,float ny,float nz) {}
     private static class Capture implements VertexConsumer {
         final List<V> vertices=new ArrayList<>(); float x,y,z,u,v;
+        public VertexConsumer setColor(int packed){return this;}
+        public VertexConsumer setUv3(float a,float b){return this;}
+        public VertexConsumer setLineWidth(float width){return this;}
         public VertexConsumer addVertex(float x,float y,float z){this.x=x;this.y=y;this.z=z;return this;}
         public VertexConsumer setUv(float u,float v){this.u=u;this.v=v;return this;}
         public VertexConsumer setNormal(float x,float y,float z){vertices.add(new V(this.x,this.y,this.z,u,v,x,y,z));return this;}

@@ -1,0 +1,34 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2' apply false
+    id 'net.fabricmc.fabric-loom-remap' version '1.20.2' apply false
+}
+def mc = providers.gradleProperty("mc").getOrElse("1.21.1")
+def obfuscated = mc.startsWith('1.')
+apply plugin: obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+def apis = ['1.21.1':'0.116.19','1.21.11':'0.141.7','26.1.2':'0.155.5','26.2':'0.161.2','26.3':'0.169.4','26.4':'0.169.4']
+def props = new Properties()
+file('../gradle.properties').withInputStream { props.load(it) }
+version = props.mod_version
+group = 'dev.unikon.axle'
+layout.buildDirectory.set(file("build/$mc"))
+base.archivesName = "axle-mc$mc-fabric"
+repositories { mavenCentral() }
+dependencies {
+    minecraft "com.mojang:minecraft:$mc"
+    if (obfuscated) mappings loom.officialMojangMappings()
+    def scope = obfuscated ? 'modImplementation' : 'implementation'
+    add(scope, 'net.fabricmc:fabric-loader:0.20.1')
+    add(scope, "net.fabricmc.fabric-api:fabric-api:${apis[mc]}+$mc")
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(obfuscated ? 21 : 25)
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+loom {
+    accessWidenerPath = file("build/$mc/port/resources/axle.accesswidener")
+    runs {
+        client { runDir "run/$mc/client" }
+        server { runDir "run/$mc/server" }
+    }
+}
+sourceSets.main.java.setSrcDirs(["build/$mc/port/java"])
+sourceSets.main.resources.setSrcDirs(["build/$mc/port/resources"])
+jar { from('../LICENSE') }

@@ -1,11 +1,11 @@
 modLoader="javafml"
-loaderVersion="[4,)"
+loaderVersion="[${loader},)"
 license="MIT"
 
 [[mods]]
 modId="axle"
 version="${mod_version}"
-displayName="Axle Beta 1.0.11"
+displayName="Axle ${mod_version}"
 authors="Unikon"
 description='''
 Chain slides, air strafes, wall jumps and mantles while carrying momentum across terrain.
@@ -18,13 +18,13 @@ config="axle.mixins.json"
 [[dependencies.axle]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.200,21.2)"
+versionRange="${neoRange}"
 ordering="NONE"
 side="BOTH"
 
 [[dependencies.axle]]
 modId="minecraft"
 type="required"
-versionRange="[1.21.1]"
+versionRange="[${mc}]"
 ordering="NONE"
 side="BOTH"

@@ -1,6 +1,6 @@
 # Axle
 
-**Beta 1.0.11 · Minecraft 1.21.1 · NeoForge · Java 21**
+**1.1.0 Beta · NeoForge / Fabric**
 
 Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《Apex 英雄》。你可以从疾跑接滑铲跳，在空中转向，碰墙后蹬出，再借翻越加速登上下一处平台。操作沿用 Minecraft 的移动、疾跑、潜行和跳跃键，无需绑定滚轮。
 
@@ -17,9 +17,21 @@ Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《
 
 ## 安装与设置
 
-将构建出的 Axle JAR 放进实例的 `mods` 目录。多人游戏请在客户端和服务端安装同一版本。更新前移出旧版 JAR。
+在 [GitHub Releases](https://github.com/unikon717/Axle/releases) 下载文件名中游戏版本完全匹配的一个 JAR，移出旧版 Axle，再放进 `mods`。同一游戏版本的 NeoForge 和 Fabric 共用一个文件，1.21 只支持 NeoForge。动画资源包均为可选项。
 
-本版实测环境为 NeoForge 21.1.265。配置示例见 [config-examples](config-examples/)。
+| Minecraft | NeoForge 测试版本 | Fabric API 测试版本 | Java |
+| --- | --- | --- | --- |
+| 1.21 | 21.0.167 | — | 21 |
+| 1.21.1 | 21.1.265 | 0.116.19 | 21 |
+| 1.21.11 | 21.11.48 | 0.141.7 | 21 |
+| 26.1.2 | 26.1.2.130 | 0.155.5 | 25 |
+| 26.2 | 26.2.0.95 | 0.161.2 | 25 |
+| 26.3 | 26.3.0.119 | 0.169.4 | 25 |
+| 26.4 | 26.4.0.34-beta | 0.169.4 | 25 |
+
+Fabric 需要 Fabric Loader 0.20.1 或更高版本和对应的 Fabric API。在世界里输入 `/axle` 打开设置。Fabric 在 `config` 下使用独立的 `axle-slideconfig.properties` 和 `axle-visualconfig.properties`。多人游戏建议两端使用相同的游戏版本、加载器、Axle 版本和移动参数。Fabric 的移动配置目前需要两端自行保持一致。
+
+NeoForge 可在模组菜单中打开设置。以下示例和命令适用于 NeoForge。
 
 - [移动参数](config-examples/axle-movement-server.toml) 控制疾跑速度、滑铲摩擦、自动跨越一格、攀墙和 Mantle Boost。
 - [客户端设置](config-examples/axle-visual-client.toml) 控制自动疾跑、镜头倾斜和滑铲视野变化。
@@ -27,21 +39,19 @@ Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《
 
 ## 从源码构建
 
-安装 JDK 21，在仓库根目录运行以下命令。首次构建需要联网下载 Gradle 和 NeoForge 依赖。
-
-**Windows PowerShell**
-
-```powershell
-.\gradlew.bat "-Pneo_version=21.1.265" check build
-```
-
-**Linux / macOS**
+准备 Python 3.10+ 和 JDK 21、25。将 `JAVA21_HOME` 与 `JAVA25_HOME` 设为对应的 JDK 根目录。构建 26.x 时还需要将 `GRADLE96` 指向 Gradle 9.6.0 的可执行文件，或在 PATH 中提供该版本的 `gradle`。在仓库根目录执行以下命令。
 
 ```sh
-./gradlew -Pneo_version=21.1.265 check build
+python tools/build_release.py 1.21.1
+python tools/build_release.py
 ```
 
-构建产物位于 `build/libs/`。上面的命令指定了实测版本，省略参数时使用 [gradle.properties](gradle.properties) 中的默认版本。
+第一条只生成一个目标，第二条构建全部目标。成品在 `build/release/`。首次运行需要下载依赖。只开发 1.21.1 NeoForge 时可直接用 JDK 21 运行 `./gradlew -Pmc=1.21.1 check jar`。
+
+- `src/main` 以 1.21.1 NeoForge 为基础，包含共用物理、姿态、网络和资源。
+- `gradle/targets.gradle` 按版本组合 `ports/` 下的覆盖文件，生成到各自的构建目录。
+- `fabric/prepare.py` 从生成的源码和 `fabric/src/` 创建独立命名空间的 Fabric 适配层。Loom 处理 1.21.x 的映射。
+- `tools/package_release.py` 合并两个加载器的产物，检查重复文件和嵌套 JAR。成品不内置加载器、第三方模组或动画资源包。
 
 `check` 包含移动物理、碰撞、联机状态顺序、视野过渡和人物模型等回归测试。游戏内手感和其他模组的兼容性仍需在实际实例中验证。
 
