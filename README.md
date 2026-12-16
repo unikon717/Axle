@@ -1,6 +1,8 @@
 # Axle
 
-**1.1.0 Beta · NeoForge / Fabric**
+**1.1.1 Beta · NeoForge / Fabric**
+
+[下载 Axle](https://github.com/unikon717/Axle/releases/tag/v1.1.1-beta) 时请按 Minecraft 版本选择文件。26.3 和 26.4 使用 1.1.1，其余版本沿用 1.1.0。
 
 Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《Apex 英雄》。你可以从疾跑接滑铲跳，在空中转向，碰墙后蹬出，再借翻越加速登上下一处平台。操作沿用 Minecraft 的移动、疾跑、潜行和跳跃键，无需绑定滚轮。
 
