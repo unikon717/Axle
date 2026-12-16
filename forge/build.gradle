@@ -1,0 +1,51 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.148'
+}
+group = 'dev.unikon.axle'
+def shared = new Properties()
+file('../gradle.properties').withInputStream { shared.load(it) }
+version = shared.mod_version
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+legacyForge {
+    version = '1.20.1-47.4.0'
+    runs {
+        client { client() }
+        server { server(); programArgument 'nogui' }
+    }
+    mods { axle { sourceSet sourceSets.main } }
+}
+repositories { maven { url = 'https://maven.minecraftforge.net/' } }
+repositories { mavenCentral() }
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.0'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.5.0'
+    implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.5.0')) {
+        version { strictly '[0.5.0,0.6)'; prefer '0.5.0' }
+    }
+}
+mixin {
+    add sourceSets.main, 'axle.refmap.json'
+    config 'axle.mixins.json'
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs','400']
+}
+jar {
+    archiveFileName = "axle-${project.version}-mc1.20.1-forge.jar"
+    manifest.attributes('MixinConfigs':'axle.mixins.json','Implementation-Version':project.version)
+    from('../LICENSE')
+}
+apply from: 'sources.gradle'
+fileTree('../src/test/java').matching { include '**/*Test.java' }.each { testSource ->
+    def name = testSource.name - '.java'
+    def suite = tasks.register("run${name}", JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = 'dev.unikon.axle.' + testSource.parentFile.name + '.' + name
+        enableAssertions = true
+    }
+    check.dependsOn(suite)
+}

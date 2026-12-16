@@ -1,8 +1,8 @@
 # Axle
 
-**1.1.1 Beta · NeoForge / Fabric**
+**1.1.1 Beta · Forge / NeoForge / Fabric**
 
-[下载 Axle](https://github.com/unikon717/Axle/releases/tag/v1.1.1-beta) 时请按 Minecraft 版本选择文件。26.3 和 26.4 使用 1.1.1，其余版本沿用 1.1.0。
+[下载 Axle](https://github.com/unikon717/Axle/releases/tag/v1.1.1-beta) 时请按 Minecraft 版本选择文件。1.20.1、26.3 和 26.4 使用 1.1.1，其余版本沿用 1.1.0。
 
 Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《Apex 英雄》。你可以从疾跑接滑铲跳，在空中转向，碰墙后蹬出，再借翻越加速登上下一处平台。操作沿用 Minecraft 的移动、疾跑、潜行和跳跃键，无需绑定滚轮。
 
@@ -21,8 +21,11 @@ Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《
 
 在 [GitHub Releases](https://github.com/unikon717/Axle/releases) 下载文件名中游戏版本完全匹配的一个 JAR，移出旧版 Axle，再放进 `mods`。同一游戏版本的 NeoForge 和 Fabric 共用一个文件，1.21 只支持 NeoForge。动画资源包均为可选项。
 
-| Minecraft | NeoForge 测试版本 | Fabric API 测试版本 | Java |
+**Minecraft 1.20.1** 请使用 Java 17 和 Forge 47.4.0 或更高的 47.x 版本。客户端与服务端均安装 `axle-1.1.1-beta-mc1.20.1-forge.jar`。该文件已包含 MixinExtras。
+
+| Minecraft | Forge / NeoForge 测试版本 | Fabric API 测试版本 | Java |
 | --- | --- | --- | --- |
+| 1.20.1 | Forge 47.4.0 | — | 17 |
 | 1.21 | 21.0.167 | — | 21 |
 | 1.21.1 | 21.1.265 | 0.116.19 | 21 |
 | 1.21.11 | 21.11.48 | 0.141.7 | 21 |
@@ -48,7 +51,9 @@ python tools/build_release.py 1.21.1
 python tools/build_release.py
 ```
 
-第一条只生成一个目标，第二条构建全部目标。成品在 `build/release/`。首次运行需要下载依赖。只开发 1.21.1 NeoForge 时可直接用 JDK 21 运行 `./gradlew -Pmc=1.21.1 check jar`。
+第一条只生成一个目标，第二条构建全部 NeoForge 和 Fabric 目标。成品在 `build/release/`。首次运行需要下载依赖。只开发 1.21.1 NeoForge 时可直接用 JDK 21 运行 `./gradlew -Pmc=1.21.1 check jar`。
+
+[1.20.1 Forge](forge/README.md) 单独构建。安装 JDK 17 后，在仓库根目录运行 `./gradlew -p forge build`，发布文件位于 `forge/build/libs/`。
 
 - `src/main` 以 1.21.1 NeoForge 为基础，包含共用物理、姿态、网络和资源。
 - `gradle/targets.gradle` 按版本组合 `ports/` 下的覆盖文件，生成到各自的构建目录。

@@ -1,0 +1,107 @@
+// Keep gameplay, physics and reconciliation in the same source tree for all loaders.
+def port = tasks.register('forgeSources', Sync) {
+    inputs.file('sources.gradle')
+    from('../src/main/java')
+    exclude '**/TaczReloadSpeed.java'
+    into(layout.buildDirectory.dir('generated/axle'))
+    exclude '**/Axle.java','**/AxleClient.java','**/SlideIntentPayload.java','**/SlideStatePayload.java'
+    filteringCharset = 'UTF-8'
+    filter { String x ->
+        // In 1.20.1 JUMP_STRENGTH belongs to horses, not players.
+        x=x.replace('(float) (player.getAttributeValue(Attributes.JUMP_STRENGTH) * blockFactor)', '0.42F * blockFactor')
+           .replace('Keep the vanilla jump-strength attribute', 'Keep the vanilla player base impulse')
+        x=x.replace('target = "Lnet/minecraft/world/entity/Entity;maxUpStep()F"', 'remap = false, target = "Lnet/minecraft/world/entity/Entity;getStepHeight()F"')
+        x=x.replace('player.getBlockPosBelowThatAffectsMyMovement()', '((dev.unikon.axle.mixin.MovementBlockAccessor) player).axle$movementBlock()')
+        x=x.replace('event.getCamera().getPartialTickTime()', 'Minecraft.getInstance().getFrameTime()')
+           .replace('player.getGravity()', 'player.getAttributeValue(net.minecraftforge.common.ForgeMod.ENTITY_GRAVITY.get())')
+           .replace('public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {', 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {')
+           .replace('super.renderBackground(graphics, mouseX, mouseY, partialTick);', 'super.renderBackground(graphics); super.render(graphics, mouseX, mouseY, partialTick);')
+        // 1.20 uses UUID keyed modifiers. Rely on the game's movement speed value.
+        if (x.contains('import dev.unikon.axle.compat.TaczReloadSpeed;')) return null
+        x=x.replace(' * TaczReloadSpeed.scale(player)', '')
+        if (x.contains('import net.minecraft.client.DeltaTracker;')) return null
+        x=x.replace('renderLevel(Lnet/minecraft/client/DeltaTracker;)V','renderLevel(FJLcom/mojang/blaze3d/vertex/PoseStack;)V')
+           .replace('double fov, DeltaTracker delta','double fov, float delta, long nanos, com.mojang.blaze3d.vertex.PoseStack poses')
+           .replace('delta.getGameTimeDeltaPartialTick(true)','delta')
+        if (x.contains('import net.minecraft.client.resources.PlayerSkin;')) return null
+        if (x.contains('@Inject(method = "getDefaultDimensions')) {
+            return '''    @Inject(method = "getStandingEyeHeight", at = @At("HEAD"), cancellable = true)
+    private void axle$eye(Pose pose, EntityDimensions dimensions, CallbackInfoReturnable<Float> cir) {
+        if (pose == Pose.CROUCHING && axle$state().compact) cir.setReturnValue(0.8F);
+    }
+''' + x.replace('getDefaultDimensions','getDimensions')
+        }
+        x = x.replace('.withEyeHeight(0.8F)','')
+             .replace('move(float forward, float up, float sideways)', 'move(double forward, double up, double sideways)')
+             .replace('.getSkin().texture()', '.getSkinTextureLocation()')
+             .replace('.getSkin().capeTexture()', '.getCloakTextureLocation()')
+             .replace('.getSkin().model() == PlayerSkin.Model.SLIM','.getModelName().equals("slim")')
+             .replace(', order = 800','').replace(', order = 1500','')
+             .replace('VertexConsumer;III)V','VertexConsumer;IIFFFF)V')
+             .replace('int overlay, int color, CallbackInfo ci) {','int overlay, float r, float g, float b, float a, CallbackInfo ci) { int color = net.minecraft.util.FastColor.ARGB32.color((int)(a*255),(int)(r*255),(int)(g*255),(int)(b*255));')
+             .replace('child.render(stack, vertices, light, overlay, color)','child.render(stack, vertices, light, overlay, r,g,b,a)')
+             .replace('pose.transformNormal(', 'pose.normal().transform(')
+             .replace('out.addVertex(p.x,p.y,p.z,color,v.u,v.v,overlay,light,n.x,n.y,n.z);','out.vertex(p.x,p.y,p.z).color(color).uv(v.u,v.v).overlayCoords(overlay).uv2(light).normal(n.x,n.y,n.z).endVertex();')
+             .replace('out.addVertex(p.x,p.y,p.z,-1,face[i].u,face[i].v,OverlayTexture.NO_OVERLAY,light,','out.vertex(p.x,p.y,p.z).color(-1).uv(face[i].u,face[i].v).overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light).normal(')
+             .replace('normal.x,normal.y,normal.z);','normal.x,normal.y,normal.z).endVertex();')
+             .replace('target = "Lnet/neoforged/', 'remap = false, target = "Lnet/neoforged/')
+        x = x.replace('net.neoforged.neoforge.', 'net.minecraftforge.')
+             .replace('net.neoforged.bus.api.', 'net.minecraftforge.eventbus.api.')
+             .replace('net.neoforged.fml.common.EventBusSubscriber','net.minecraftforge.fml.common.Mod.EventBusSubscriber')
+             .replace('net.neoforged.', 'net.minecraftforge.')
+             .replace('common.ModConfigSpec','common.ForgeConfigSpec').replace('ModConfigSpec','ForgeConfigSpec')
+             .replace('common.CommonHooks','common.ForgeHooks').replace('CommonHooks.','ForgeHooks.')
+             .replace('Math.clamp(', 'dev.unikon.axle.LegacyMath.clamp(')
+             .replace('ResourceLocation.fromNamespaceAndPath(', 'new ResourceLocation(')
+             .replace('ResourceLocation.parse(', 'new ResourceLocation(')
+             .replace('RegisterGuiLayersEvent','RegisterGuiOverlaysEvent')
+             .replace('event.registerAboveAll(new ResourceLocation(Axle.ID, "mantle_boost"),','event.registerAboveAll("mantle_boost",')
+             .replace('(graphics, partialTick) -> render(graphics)', '(gui, graphics, partialTick, width, height) -> render(graphics)')
+             .replace('event.tick.PlayerTickEvent','event.TickEvent.PlayerTickEvent')
+             .replace('PlayerTickEvent.Post event) {','PlayerTickEvent event) { if (event.phase != net.minecraftforge.event.TickEvent.Phase.END) return;')
+             .replace('event.getEntity() instanceof ServerPlayer server','event.player instanceof ServerPlayer server')
+             .replace('event.getEntity().isLocalPlayer()', 'event.player.isLocalPlayer()')
+             .replace('Player p = event.getEntity();','Player p = event.player;')
+             .replace('            Player player = event.getEntity();','            Player player = event.player;')
+             .replace('net/neoforged/neoforge/client/ClientHooks;', 'net/minecraftforge/client/ForgeHooksClient;')
+             .replace('net.minecraftforge.network.PacketDistributor;', 'dev.unikon.axle.network.ForgeChannel;')
+             .replace('PacketDistributor.', 'ForgeChannel.')
+        if (x.contains('RegisterPayloadHandlersEvent') || x.contains('import net.minecraftforge.network.handling.IPayloadContext')) return null
+        if (x.contains('var registrar = event.registrar')) return '    public static void register() {'
+        if (x.contains('registrar.playToServer')) return '        ForgeChannel.register();'
+        if (x.contains('registrar.playToClient')) return null
+        x.replace('private static void serverIntent(SlideIntentPayload payload, IPayloadContext context)', 'static void serverIntent(SlideIntentPayload payload, ServerPlayer player)')
+         .replace('ServerPlayer player = (ServerPlayer) context.player();', 'if (player == null) return;')
+         .replace('private static void clientState(SlideStatePayload payload, IPayloadContext context)', 'static void clientState(SlideStatePayload payload, Player receiver)')
+         .replace('context.player().level()', 'receiver.level()')
+    }
+}
+sourceSets.main.java.srcDir(port)
+def legacyTests = tasks.register('forgeTestSources', Sync) {
+    inputs.file('sources.gradle')
+    from('../src/test/java')
+    into(layout.buildDirectory.dir('generated/legacyTests'))
+    filteringCharset = 'UTF-8'
+    filesMatching('**/KneeMeshTest.java') {
+        filter { String x ->
+            x.replace('cube.compile(pose,original,0,0,-1)', 'cube.compile(pose,original,0,0,1,1,1,1)')
+             .replace('VertexConsumer addVertex(float x,float y,float z){', 'void endVertex(){} public void defaultColor(int r,int g,int b,int a){} public void unsetDefaultColor(){} public VertexConsumer vertex(double x,double y,double z){')
+             .replace('this.x=x;this.y=y;this.z=z;', 'this.x=(float)x;this.y=(float)y;this.z=(float)z;')
+             .replace('setColor(', 'color(').replace('setUv(', 'uv(').replace('setUv1(', 'overlayCoords(')
+             .replace('setUv2(', 'uv2(').replace('setNormal(', 'normal(')
+        }
+    }
+}
+sourceSets.test.java.srcDir(legacyTests)
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.runtimeClasspath
+processResources {
+    from('../src/main/resources') {
+        include 'assets/**'
+    }
+    from('../src/main/resources') {
+        include 'axle.mixins.json'
+        filter { String x -> x.replace('"JAVA_21",','"JAVA_17", "refmap": "axle.refmap.json",').replace('"EntityMixin"', '"EntityMixin", "MovementBlockAccessor"') }
+    }
+    filesMatching('META-INF/mods.toml') { expand mod_version: project.version }
+}
