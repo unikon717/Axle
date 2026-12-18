@@ -26,7 +26,14 @@ public final class TraversalAnimationIntent {
         }
     }
     private static final java.util.Map<Player, SlidePose> SLIDES = new java.util.WeakHashMap<>();
-    static void clear() { SLIDES.clear(); }
+    private static final java.util.Map<Player,SlideDirection> FLIGHTS = new java.util.WeakHashMap<>();
+    static void clear() { SLIDES.clear(); FLIGHTS.clear(); PoseBridge.clear(); }
+    public static boolean gliding(Player p) { return FLIGHTS.containsKey(p); }
+    public static float flightAngle(Player p,float partial) {
+        var track=FLIGHTS.get(p);
+        float view=net.minecraft.util.Mth.rotLerp(partial,p.yBodyRotO,p.yBodyRot);
+        return track==null?0:track.relative(view,partial);
+    }
     public static float enter(float age) { return TraversalRig.ease(age/3.7F); }
     public static float recover(float age,boolean jumped) {
         return 1-TraversalRig.ease(age/(jumped?5.2F:4.5F));
@@ -38,6 +45,18 @@ public final class TraversalAnimationIntent {
     }
     static void advance(Player p) {
         var state=SlideController.state(p);
+        long age=p.tickCount-state.lastGlideTick;
+        if (age==0) FLIGHTS.put(p,new SlideDirection());
+        var flight=FLIGHTS.get(p);
+        if (flight!=null) {
+            if (age<0 || age>=26 || (age>=2 && p.onGround()) || state.sliding()
+                    || TraversalRig.active(state.phase) || state.boots.pose.visible(p.tickCount)
+                    || !SlideController.eligible(p)) FLIGHTS.remove(p);
+            else {
+                var v=p.getDeltaMovement();
+                flight.update(age==0?0:p.getX()-p.xo,age==0?0:p.getZ()-p.zo,v.x,v.z);
+            }
+        }
         SlidePose old=SLIDES.get(p);
         if(old==null && !state.sliding()) return;
         if(TraversalRig.active(state.phase) || !SlideController.eligible(p)) {
@@ -79,13 +98,17 @@ public final class TraversalAnimationIntent {
         return track==null||!track.launch?0:TraversalRig.ease((p.tickCount-track.exit+partial)/2.8F);
     }
     public static float boostWeight(Player p,float partial) {
-        return boost(p.tickCount-SlideController.state(p).lastMantleBoostTick+partial);
+        var state=SlideController.state(p);
+        float age=p.tickCount-state.lastMantleBoostTick+partial;
+        if(gliding(p)) return TraversalRig.ease(age/1.8F);
+        return state.lastGlideTick==state.lastMantleBoostTick?0:boost(age);
     }
     public static boolean ownsPose(Player p) {
         var s=SlideController.state(p);
         // Avoid probing fluids and climbable blocks for ordinary idle actors.
-        boolean owns = s.sliding() || TraversalRig.active(s.phase) || TraversalRig.releasing(p)
-                || slideWeight(p,0)>0 || p.tickCount-s.lastMantleBoostTick<BOOST_POSE_TICKS;
+        boolean owns = s.boots.pose.visible(p.tickCount) || s.sliding() || TraversalRig.active(s.phase) || TraversalRig.releasing(p)
+                || slideWeight(p,0)>0 || gliding(p)
+                || (s.lastGlideTick!=s.lastMantleBoostTick && p.tickCount-s.lastMantleBoostTick<BOOST_POSE_TICKS);
         return owns && SlideController.eligible(p);
     }
 

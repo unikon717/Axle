@@ -4,11 +4,7 @@ import dev.unikon.axle.Axle;
 import dev.unikon.axle.movement.SlideController;
 import dev.unikon.axle.network.SlideNetwork;
 import net.minecraft.client.Minecraft;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.Component;
 import dev.unikon.axle.movement.MovementSounds;
-import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -37,7 +33,9 @@ public final class SlideClientEvents {
                 && player.getXRot() >= 60.0F
                 && (player.getMainHandItem().getItem() instanceof BlockItem
                     || player.getOffhandItem().getItem() instanceof BlockItem);
-        SlideController.input(player, input.shift(), input.jump(),
+        var axis=event.getInput().getMoveVector();
+        SlideController.axes(player,axis.x,axis.y);
+        SlideController.input(player, input.shift(), MovementWheel.jump(input.jump()),
                 input.forward(), input.backward(), input.left(), input.right());
         // This precedes the vanilla movement packet, so the server shrinks the hitbox first.
         SlideNetwork.publishClientState(event.getEntity(), false);
@@ -58,7 +56,7 @@ public final class SlideClientEvents {
         }
         float sprint = Float.isNaN(state.lastSprintFov) ? base : state.lastSprintFov;
         // Entering a slide must never drop the sprint baseline for one frame.
-        double sprintHold = SlideFovTransition.sprintView(player) ? 1.0 : SlideFovTransition.blend(player, 1.0F);
+        double sprintHold = SlideFovTransition.sprintWeight(player);
         event.setNewFovModifier((float) (base + (sprint - base) * sprintHold*weight));
     }
 
@@ -93,38 +91,6 @@ public final class SlideClientEvents {
                     MovementSounds.slide(player,contactTicks);
             }
         }
-    }
-
-    @SubscribeEvent
-    public static void omniCommands(RegisterClientCommandsEvent event) {
-        if (!OmniSprintSettings.integrated()) return;
-        var command = Commands.literal("omni")
-                .executes(ctx -> omniStatus(ctx.getSource()))
-                .then(Commands.literal("status").executes(ctx -> omniStatus(ctx.getSource())))
-                .then(Commands.literal("reload").executes(ctx -> OmniSprintSettings.reload()
-                        ? omniStatus(ctx.getSource()) : omniError(ctx.getSource())));
-        for (String alias : new String[]{"enable", "enabled", "on", "true"}) {
-            command.then(Commands.literal(alias).executes(ctx -> omniSet(ctx.getSource(), true)));
-        }
-        for (String alias : new String[]{"disable", "disabled", "off", "false"}) {
-            command.then(Commands.literal(alias).executes(ctx -> omniSet(ctx.getSource(), false)));
-        }
-        event.getDispatcher().register(command);
-    }
-
-    private static int omniSet(CommandSourceStack source, boolean enabled) {
-        return OmniSprintSettings.setEnabled(enabled) ? omniStatus(source) : omniError(source);
-    }
-
-    private static int omniStatus(CommandSourceStack source) {
-        String key = OmniSprintSettings.enabled() ? "command.axle.omni.enabled" : "command.axle.omni.disabled";
-        source.sendSuccess(() -> Component.translatable(key), false);
-        return 1;
-    }
-
-    private static int omniError(CommandSourceStack source) {
-        source.sendFailure(Component.translatable("command.axle.omni.error"));
-        return 0;
     }
 
     @SubscribeEvent

@@ -21,8 +21,18 @@ public final class SlideFovTransition {
      * Never set a sprint flag or change movement attributes. */
     public static boolean sprintView(Player player) {
         var state = SlideController.state(player);
-        return state.slideFovActive || player.tickCount <= state.sprintViewUntil
+        return state.slideFovActive || mantleBaseline(player) >= 1 || player.tickCount <= state.sprintViewUntil
                 && state.phase != Phase.HANGING && state.wishDirection.length() > .01;
+    }
+
+    private static double mantleBaseline(Player player) {
+        var state = SlideController.state(player);
+        return state.mantleSprintView ? dev.unikon.axle.physics.SlideCameraMath.mantleSprintWeight(
+                player.tickCount - state.lastMantleBoostTick) : 0;
+    }
+
+    public static double sprintWeight(Player player) {
+        return sprintView(player) ? 1 : Math.max(mantleBaseline(player), blend(player, 1.0F));
     }
 
     static void tick(Player player) {

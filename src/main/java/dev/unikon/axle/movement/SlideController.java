@@ -39,12 +39,35 @@ public final class SlideController {
                 && !player.isInPowderSnow;
     }
 
+    /** Preserve fractional stick axes supplied by controller mods. */
+    public static void axes(Player player,double side,double forward) {
+        AdvancedMotion a=state(player).pro;
+        a.axisSide=Math.clamp(side,-1,1);
+        a.axisForward=Math.clamp(forward,-1,1);
+    }
+
     /** Receives vanilla key states, including its hold/toggle sneak semantics. */
     public static void input(Player player, boolean sneak, boolean jump,
                              boolean up, boolean down, boolean left, boolean right) {
         SlideState s = state(player);
+        s.boots.updateCooldowns(player);
+        boolean advanced = dev.unikon.axle.config.VisualConfig.ADVANCED_MOVEMENT.get();
+        if (s.precision == null) {
+            s.precision = new dev.unikon.axle.physics.PrecisionMovement();
+            s.resetSteering();
+        }
+        if (advanced != s.advancedMovement) {
+            // A settings change cannot clear stun, reset wall limits or grant a boost.
+            s.advancedMovement = advanced;
+            s.precision.cancel();
+            s.fatigueArmed = false;
+            s.pro.tiredJump = false;
+            s.fatigueLanding = -1;
+        }
         boolean pressedSneak = sneak && !s.sneakWasDown;
-        boolean pressedJump = jump && !s.jumpWasDown;
+        boolean pressedJump = jump && !s.jumpWasDown
+                || s.jumpEdgeNanos != 0 && System.nanoTime() - s.jumpEdgeNanos <= 100_000_000L;
+        s.jumpEdgeNanos = 0;
         s.sneakWasDown = s.wantsSneak = sneak;
         s.jumpWasDown = jump;
         DirectionInput.capture(s, player.getYRot(), up, down, left, right);
@@ -52,18 +75,29 @@ public final class SlideController {
             reset(player);
             return;
         }
+        s.boots.input(player, pressedJump);
+        s.pro.input(player,s);
+        double x=s.pro.axisSide, z=s.pro.axisForward;
+        double strength=Math.hypot(x,z);
+        if (strength>.08 && (Math.abs(x)>0 && Math.abs(z)>0 && Math.abs(Math.abs(x)-Math.abs(z))>.01
+                || strength<.995)) {
+            s.wishDirection=worldDirection(x,z,player.getYRot()).scale(Math.min(1,strength));
+            s.lateralInput=Math.abs(x)>.08?(int)Math.signum(x):0;
+            s.wantsForward=z>.08;
+            s.wantsBackward=z<-.08;
+        }
         if (player.tickCount <= s.mantleRecoveryUntil) {
             s.jumpQueuedUntil = -1;
             s.landingSlideQueued = false;
-            s.pendingAirTap = Vec2.ZERO;
-            s.pendingAirTurn = 0.0;
+            s.resetSteering();
             return;
         }
         if (pressedJump) {
-            s.jumpQueuedUntil = player.tickCount + SlideConfig.JUMP_BUFFER;
+            s.jumpQueuedUntil = player.tickCount;
             if (WallTraversal.jumpOffWall(player)) s.jumpQueuedUntil = -1;
         }
-        WallTraversal.mantleBoostInput(player, pressedSneak);
+        boolean shortCrouch=s.precision.consumeMantleCrouch();
+        WallTraversal.mantleBoostInput(player, pressedSneak || shortCrouch);
         if (player.onGround()) {
             // Record a fresh landing before jump input is consumed. This also
             // covers the first tick after a wall-traversal state owned travel.
@@ -82,13 +116,14 @@ public final class SlideController {
         if (!sneak) {
             s.landingSlideQueued = false;
             if (s.sliding()) {
+                if (player.onGround()) s.pro.slideExit = player.tickCount;
                 if (player.onGround()) stop(player);
                 else becomeAirborne(player);
             }
         }
         if ((s.phase == SlideState.Phase.IDLE || s.phase == SlideState.Phase.AIRBORNE)
                 && pressedSneak && !player.onGround()
-                && velocity.length() >= SlideConfig.AIR_SLIDE_HORIZONTAL) {
+                && velocity.length() >= SlideConfig.landingSpeed()) {
             s.landingSlideQueued = true;
         }
         // Resolve an airborne crouch request before the jump decision. A buffered
@@ -97,27 +132,35 @@ public final class SlideController {
             boolean carryingMomentum = player.tickCount - s.lastMomentumLandingTick <= LANDING_SLIDE_GRACE_TICKS;
             boolean airEntry = (pressedSneak || s.landingSlideQueued)
                     && player.tickCount - s.lastLandingTick <= LANDING_SLIDE_GRACE_TICKS
-                    && velocity.length() >= SlideConfig.AIR_SLIDE_HORIZONTAL
-                    && s.landingFallSpeed >= SlideConfig.AIR_SLIDE_FALL;
+                    && velocity.length() >= SlideConfig.landingSpeed()
+                    && s.landingFallSpeed >= SlideConfig.entrySpeed();
             s.landingSlideQueued = false;
-            if (carryingMomentum && velocity.length() >= SlideConfig.END_SPEED) begin(player, velocity, false);
-            else if (airEntry) begin(player, velocity, true);
+            boolean held = player.tickCount-s.lastLandingTick==1
+                    && velocity.length()>=SlideConfig.landingSpeed();
+            boolean surf = s.pro.surfPending && player.tickCount-s.lastLandingTick<=2;
+            if (surf) {
+                s.pro.surfPending=false;
+                if (velocity.length()>=SlideConfig.END_SPEED) begin(player,velocity,s.wantsForward);
+            } else if (airEntry || (held && player.tickCount>=s.nextBoostTick && s.landingFallSpeed>=SlideConfig.entrySpeed()))
+                begin(player,velocity,true);
+            else if ((carryingMomentum || held) && velocity.length() >= SlideConfig.END_SPEED)
+                begin(player, velocity, false);
         }
+        if (s.pro.surfPending && player.tickCount-s.lastLandingTick<=2 && player.onGround())
+            s.pro.surfPending=false;
         boolean steppedOff = !player.onGround() && !s.coyoteSpent && player.tickCount - s.lastStepOffTick == 1;
         if (!s.active() && pressedSneak && (player.onGround() || steppedOff)) {
             double speed = velocity.length();
-            boolean fromSpeed = speed >= SlideConfig.ENTRY_SPEED
+            boolean fromSpeed = speed >= SlideConfig.entrySpeed()
                     && (s.wishDirection.length() > 0.0 || player.tickCount - s.lastSprintTick <= 3);
             boolean fromReload = !fromSpeed && s.wishDirection.length() > 0.0
                     && speed >= reloadSlideEntrySpeed(player) && TaczReloadState.active(player);
             if (fromSpeed || fromReload) {
                 velocity = begin(player, velocity, true);
                 if (steppedOff) {
-                    Vec2 carry = edgeSlideVelocity(s, velocity);
-                    startEdgeSlidePush(s, carry);
+                    startEdgeSlidePush(s, velocity);
                     s.slideFovSpeedProgress = SlideFovBlend.speedProgress(
-                            s.slideFovHasRamp ? s.entryStartSpeed : 0.0, s.slideTargetSpeed, carry.length());
-                    player.setDeltaMovement(carry.x() * DT, current.y, carry.z() * DT);
+                            s.slideBoosted ? s.entryStartSpeed : 0.0, s.slideTargetSpeed, velocity.length());
                     becomeAirborne(player);
                 }
             }
@@ -129,40 +172,28 @@ public final class SlideController {
     public static double reloadSlideEntrySpeed(Player player) {
         double attributeScale = player.getAttributeValue(Attributes.MOVEMENT_SPEED) / 0.1;
         if (player.isSprinting()) attributeScale /= 1.3;
-        double walkSpeed = SlideConfig.WALK_SPEED * attributeScale;
-        return Math.max(SlideConfig.END_SPEED, Math.min(SlideConfig.ENTRY_SPEED, walkSpeed * 0.70));
+        double walkSpeed = SlideConfig.value(SlideConfig.SPRINT_SPEED) * (199.525/299) * attributeScale;
+        return Math.max(SlideConfig.END_SPEED, Math.min(SlideConfig.entrySpeed(), walkSpeed * 0.70));
     }
 
     private static Vec2 begin(Player player, Vec2 velocity, boolean fresh) {
         SlideState s = state(player);
-        boolean coolingDown = player.tickCount < s.nextBoostTick;
-        s.entryActive = fresh && !coolingDown;
+        s.slideDescended = false;
         s.entryStartSpeed = velocity.length();
         s.slideTargetSpeed = SlideCap.slideTargetSpeed(s.entryStartSpeed);
-        s.entryElapsed = 0.0;
+        s.slideAge = 0.0;
         s.slideFovEntry++;
         s.slidePoseStartTick = player.tickCount;
         s.landingContinuation = !fresh && player.tickCount - s.slideJumpViewTick <= 16;
-        s.slideFovHasRamp = s.entryActive;
-        s.peakTicksRemaining = s.entryActive || coolingDown ? 0 : SlideConfig.PEAK_WINDOW_TICKS;
-        if (s.entryActive) {
-            s.nextBoostTick = player.tickCount + SlideConfig.BOOST_COOLDOWN;
-            s.recentSlideStartSpeed = s.entryStartSpeed;
-            s.recentSlidePeak = s.slideTargetSpeed;
-            velocity = SlidePhysics.startSlideEntry(velocity, s.slideTargetSpeed);
-        } else if (coolingDown && s.recentSlidePeak > 0.0) {
-            double duration = SlideConfig.ENTRY_DURATION;
-            double elapsed = SlidePhysics.resumeSlideElapsed(velocity.length(), s.recentSlideStartSpeed,
-                    s.recentSlidePeak, duration, SlideConfig.ENTRY_CURVE_EXPONENT);
-            s.entryStartSpeed = s.recentSlideStartSpeed;
-            s.slideTargetSpeed = Math.max(velocity.length(), s.recentSlidePeak);
-            s.entryElapsed = Math.max(0.0, elapsed);
-            s.entryActive = elapsed >= 0.0 && elapsed < duration;
-            s.slideFovHasRamp = s.entryActive;
-            if (elapsed >= duration) s.peakTicksRemaining = SlideConfig.PEAK_WINDOW_TICKS;
+        // Only fresh entries restart the mode-specific slide boost cooldown.
+        s.slideBoosted = fresh && player.tickCount >= s.nextBoostTick
+                && s.slideTargetSpeed > s.entryStartSpeed + 1e-8;
+        if (fresh) s.nextBoostTick = player.tickCount + SlideConfig.slideCooldownTicks(s.advancedMovement);
+        if (s.slideBoosted) {
+            velocity = SlidePhysics.entryBoost(velocity, s.slideTargetSpeed - s.entryStartSpeed, s.slideTargetSpeed);
         }
         s.slideFovSpeedProgress = SlideFovBlend.speedProgress(
-                s.entryActive ? s.entryStartSpeed : 0.0, s.slideTargetSpeed, velocity.length());
+                s.slideBoosted ? s.entryStartSpeed : 0.0, s.slideTargetSpeed, velocity.length());
         s.previousSlideFovSpeedProgress = s.slideFovSpeedProgress;
         s.phase = SlideState.Phase.SLIDING;
         s.slideFovActive = true;
@@ -197,19 +228,53 @@ public final class SlideController {
         if (vanillaPower > 1.0E-5F) {
             s.coyoteSpent = true;
             double boost = player.getJumpBoostPower();
-            double sourcePower = (vanillaPower - boost) * (SlideConfig.JUMP_SPEED * DT / 0.42) + boost;
+            double sourcePower = (vanillaPower - boost) * (SlideConfig.HOP_SPEED * DT / 0.42) + boost;
             Vec3 velocity = player.getDeltaMovement();
             boolean slideJump = s.sliding();
+            boolean graceJump = !player.onGround();
+            long recovery = Math.max(0, player.tickCount - s.fatigueLanding - 1);
+            boolean fatigued = s.advancedMovement && !graceJump && s.fatigueArmed && s.fatigueLanding >= 0;
+            double scale = dev.unikon.axle.physics.PrecisionMovement.jumpScale(fatigued, recovery, slideJump);
+            s.pro.tiredJump=fatigued && recovery<=3;
+            sourcePower = (sourcePower - boost)*scale + boost;
+            s.fatigueArmed = s.advancedMovement;
+            s.fatigueLanding = -1;
             s.canClearJumpStep = player.onGround() && !slideJump && !s.active();
+            s.stepFace = Vec2.ZERO;
             s.jumpStartY = player.getY();
-            boolean chained = SlidePhysics.isChainedHop(player.onGround(),
-                    s.lastJumpTick, s.lastLandingTick, player.tickCount,
-                    SlideConfig.BUNNY_HOP_CHAIN_WINDOW);
             s.lastJumpTick = player.tickCount;
+            s.mantleLurchBlocked = false;
+            s.pro.mantleArc = false;
+            s.pro.traversalGravity = 0;
+            s.inputLaunch(player.tickCount);
             Vec2 horizontal = new Vec2(velocity.x * 20.0, velocity.z * 20.0);
-            if (chained) {
-                horizontal = SlidePhysics.chainedHop(horizontal, sprintSpeed(player));
+            if (slideJump && s.slideBoosted) {
+                // Jump is processed before travel. Simultaneous crouch+jump
+                // has not yet spent a frame sliding, so do not bank an impulse.
+                double age = s.slideAge;
+                if (age<=0) {
+                    double dt=s.precision.slideFraction(System.nanoTime());
+                    if (dt>0 && SlidePhysics.skipEntry(s.entryStartSpeed,SlideConfig.value(SlideConfig.SPRINT_SPEED))) {
+                        // Use friction only for the elapsed portion of this frame.
+                        age=dt;
+                        horizontal=horizontal.scale(Math.exp(-1.0*dt));
+                    }
+                }
+                horizontal = age <= 0 ? SlidePhysics.capSpeed(horizontal, s.entryStartSpeed)
+                        : SlidePhysics.slideTakeoff(horizontal, true, age,
+                                SlideConfig.value(SlideConfig.SPRINT_SPEED),
+                                SlideConfig.value(SlideConfig.PEAK_SPEED_MULTIPLIER),
+                                s.entryStartSpeed);
             }
+            if (s.pro.wallSkim(player,s,horizontal)) {
+                s.stunUntil=0;
+                s.pro.slowUntil=0;
+            } else if (fatigued && recovery < 20) {
+                double speed=sprintSpeed(player);
+                horizontal = dev.unikon.axle.physics.PrecisionMovement.repeatHop(horizontal, speed);
+                if (player.isUsingItem()) horizontal=horizontal.scale(.88);
+            }
+
             // Keep slide momentum on the first jump; combine the horizontal
             // vector with the independent upward jump impulse.
             var jump = SlidePhysics.slideJump(horizontal, sourcePower * 20.0);
@@ -242,8 +307,7 @@ public final class SlideController {
 
     private static void becomeAirborne(Player player) {
         SlideState s = state(player);
-        s.entryActive = false;
-        s.peakTicksRemaining = 0;
+        s.slideBoosted = false;
         s.phase = SlideState.Phase.AIRBORNE;
         s.airTicks = 0;
         releaseCompactIfPossible(player);
@@ -266,12 +330,16 @@ public final class SlideController {
             reset(player);
             return false;
         }
+        if (!player.onGround() && player.tickCount-s.pro.topTick==1
+                && player.tickCount==s.pro.sideTick && player.getDeltaMovement().y>0) {
+            var v=player.getDeltaMovement();
+            player.setDeltaMovement(v.x,v.y+.015,v.z);
+        }
         Vec3 incoming = player.getDeltaMovement();
         // Vanilla may still report onGround=true immediately after jumpFromGround.
         // Treat upward motion as takeoff even if the ground flag lags behind.
         boolean grounded = player.onGround() && incoming.y <= 0.0;
         if (grounded) {
-            s.wallExit.clear();
             s.wallCarry.clear();
             s.wallImpact.clear();
             s.turnKickTick = -1;
@@ -283,10 +351,13 @@ public final class SlideController {
             s.lastAirFallSpeed = 0.0;
             s.previousAirVelocity = Vec2.ZERO;
         }
-        double airTurn = s.pendingAirTurn;
-        s.pendingAirTurn = 0.0;
-        Vec2 airTap = s.pendingAirTap;
-        s.pendingAirTap = Vec2.ZERO;
+        // Keep completed keyboard taps until walking has integrated them. Only
+        // unmodified, on-foot input may use the raw keyboard history.
+        boolean groundKeys = grounded && !s.active()
+                && !s.wantsSneak && !player.isUsingItem() && !player.isShiftKeyDown()
+                && player.tickCount>s.mantleRecoveryUntil && player.tickCount>=s.pro.slowUntil
+                && player.tickCount>=s.stunUntil;
+        if (grounded && !groundKeys) s.resetSteering();
         if (player.tickCount <= s.mantleRecoveryUntil) {
             input = Vec3.ZERO;
             player.setSprinting(false);
@@ -296,25 +367,40 @@ public final class SlideController {
                 s.canClearJumpStep = false;
                 s.edgeSlideAccelerationTicks = 0;
                 if (wall == WallTraversal.Result.MOVED) {
-                    s.wallExit.clear();
+                    // The final mantle step consumed movement but may also
+                    // have armed a fresh takeoff. Do not erase that window.
+                    if (s.lastGlideTick != player.tickCount) s.resetSteering();
+                    s.boots.attached(player.tickCount);
                     return true;
                 }
                 incoming = player.getDeltaMovement();
-                airTap = Vec2.ZERO;
-                airTurn = 0.0;
+                s.boots.attached(player.tickCount);
+            } else if (!grounded && !player.onGround() && s.boots.travel(player, s, incoming)) {
+                incoming = player.getDeltaMovement();
             }
         }
         Vec2 velocity = new Vec2(incoming.x * 20.0, incoming.z * 20.0);
-        boolean jumpFlight = !grounded && SlidePhysics.inJumpFlight(s.lastJumpTick, s.lastLandingTick, player.tickCount);
-        boolean strafing = false;
+        Vec2 takeoffVelocity = velocity;
+        SlidePhysics.Step airStep = null;
         if (!grounded) {
-            if (player.tickCount - s.lastMantleBoostTick > 1) {
-                boolean free = s.departingWall.equals(Vec2.ZERO) || player.tickCount >= s.nextWallAttachTick;
-                strafing = airTurn != 0.0;
-                airTurn = s.wallExit.filter(velocity, player.getYRot(), airTurn, s.lateralInput, player.tickCount);
-                Vec2 steered = SlidePhysics.steerAir(velocity, airTurn, airTap,
-                        airTap.equals(Vec2.ZERO) ? 0.0 : sprintSpeed(player));
-                velocity = free ? steered : ApexTraversalPhysics.steerOffWall(velocity, steered, s.departingWall);
+            if (s.boots.launching(player.tickCount)) {
+                velocity = s.boots.guideLaunch(velocity, s, player.tickCount, sprintSpeed(player));
+                s.resetSteering();
+            } else if (!s.boots.running()) {
+                boolean free = s.mantleLurchBlocked || s.departingWall.equals(Vec2.ZERO)
+                        || player.tickCount >= s.nextWallAttachTick;
+                var step = s.precision.flightStep(velocity,s.directionKeys,player.getYRot(),
+                        player.tickCount,System.nanoTime(),SlideConfig.value(SlideConfig.SPRINT_SPEED),
+                        !s.mantleLurchBlocked);
+                if (free) {
+                    airStep = step;
+                    velocity = step.velocity();
+                } else {
+                    // Keep the existing contact guard on both velocity and displacement.
+                    velocity = ApexTraversalPhysics.steerOffWall(velocity,step.velocity(),s.departingWall);
+                }
+            } else {
+                s.resetSteering();
             }
             s.previousAirVelocity = velocity;
         }
@@ -328,15 +414,23 @@ public final class SlideController {
         Vec2 wishDirection = worldDirection(input.x, input.z, player.getYRot());
         double inputScale = dev.unikon.axle.physics.MovementEnvironmentMath.keyboardScale(input.x, input.z);
         double wishSpeed = movementSpeed(player) * inputScale;
+        if (grounded && !s.sliding()) {
+            if (s.pro.slowUntil>player.tickCount) wishSpeed *= .72;
+            if (s.pro.slideExit==player.tickCount && wishDirection.length()>.1
+                    && wishDirection.dot(velocity)<.1*velocity.length())
+                velocity=velocity.scale(.48);
+        }
         double acceleration = 0.0;
         double projectionCap = -1.0;
         double friction = 0.0;
-        double stopSpeed = SlideConfig.STOP_SPEED;
-        if (grounded) {
+        // Only the initial push may sample traction. A turn after the jump
+        // already has its own displacement and must never get a second push.
+        boolean startJump = !grounded && player.onGround() && s.lastJumpTick == player.tickCount
+                && !s.active() && velocity.equals(takeoffVelocity)
+                && velocity.length() < wishSpeed && wishDirection.length() > 0
+                && velocity.dot(wishDirection) >= 0;
+        if (grounded || startJump) {
             if (s.sliding()) {
-                // Slide coefficients are absolute: ice, slime, and other block
-                // slipperiness never multiply entry/window/braking friction.
-                friction = s.entryActive ? SlideConfig.value(SlideConfig.ENTRY_FRICTION) : SlideConfig.value(SlideConfig.PEAK_FRICTION);
                 acceleration = SlideConfig.SLIDE_ACCELERATION;
                 projectionCap = SlideConfig.SLIDE_PROJECTION_CAP;
                 wishDirection = s.wishDirection;
@@ -346,43 +440,41 @@ public final class SlideController {
                 double blockFriction = player.level().getBlockState(below).getFriction(player.level(), below, player);
                 double surface = dev.unikon.axle.physics.MovementEnvironmentMath.surfaceScale(blockFriction);
                 friction = player.shouldDiscardFriction() ? 0.0 : SlideConfig.GROUND_FRICTION * surface;
-                if (!s.wantsSneak && velocity.length() > wishSpeed && velocity.dot(wishDirection) > 0.0) {
-                    friction *= SlidePhysics.landingFrictionScale(player.tickCount - s.lastMomentumLandingTick);
-                }
                 // Braking against existing momentum must work even with omnidirectional sprint.
                 acceleration = SlideConfig.GROUND_ACCELERATION * surface;
-                if (velocity.dot(wishDirection) < -0.5*wishSpeed) acceleration *= .75;
+                if (player.tickCount<s.pro.slowUntil) acceleration *= .55;
+                if (s.stunUntil > player.tickCount)
+                    acceleration *= 1 - Math.min(1.,(s.stunUntil-player.tickCount)/20.);
                 projectionCap = -1.0;
-                // Slow input (sneaking or using an item) must still overcome
-                // friction. Full braking remains available when input stops.
-                if (wishSpeed > 0.0) stopSpeed = Math.min(stopSpeed, wishSpeed);
             }
         }
         if (s.phase == SlideState.Phase.AIRBORNE) s.airTicks++;
         SlidePhysics.Step horizontal;
         if (grounded && s.sliding()) {
-            boolean entering = s.entryActive;
-            // The complete post-window phase always uses brakeFriction.
-            // Input still steers by projected acceleration; it does not switch friction.
-            boolean braking = !entering && s.peakTicksRemaining == 0;
-            var phase = new SlidePhysics.SlideParameters(entering, s.entryElapsed,
-                    SlideConfig.ENTRY_DURATION, s.entryStartSpeed, s.slideTargetSpeed,
-                    SlideConfig.ENTRY_CURVE_EXPONENT, braking, SlideConfig.value(SlideConfig.BRAKE_FRICTION));
-            var slide = SlidePhysics.integrateSlide(velocity, wishDirection, wishSpeed,
-                    acceleration, projectionCap, friction, stopSpeed, DT,
-                    SlideConfig.INTEGRATION_STEPS, phase);
-            horizontal = slide.motion();
-            s.entryElapsed = slide.entryElapsed();
-            if (s.peakTicksRemaining > 0) s.peakTicksRemaining--;
-            if (entering && s.entryElapsed >= SlideConfig.ENTRY_DURATION - 1.0e-9) {
-                s.entryActive = false;
-                s.peakTicksRemaining = SlideConfig.PEAK_WINDOW_TICKS;
-            }
+            var phase = new SlidePhysics.SlideParameters(s.slideBoosted, s.slideAge,
+                    SlideConfig.value(SlideConfig.SPRINT_SPEED), SlideConfig.value(SlideConfig.ENTRY_FRICTION),
+                    SlideConfig.value(SlideConfig.PEAK_FRICTION), SlideConfig.value(SlideConfig.BRAKE_FRICTION));
+            horizontal = SlidePhysics.integrateSlide(velocity, wishDirection, wishSpeed,
+                    acceleration, projectionCap, DT, SlideConfig.INTEGRATION_STEPS, phase);
+            s.slideAge += DT;
         } else if (!grounded) {
-            horizontal = SlidePhysics.airMotion(velocity, DT, jumpFlight, strafing);
+            horizontal = airStep != null ? airStep : SlidePhysics.coastInAir(velocity, DT);
+            if (startJump) {
+                var impulse = dev.unikon.axle.physics.PrecisionMovement.takeoff(wishDirection, wishSpeed,
+                        sprintSpeed(player), acceleration / SlideConfig.GROUND_ACCELERATION,
+                        DT,SlideConfig.INTEGRATION_STEPS);
+                if (velocity.length()<impulse.velocity().length())
+                    horizontal = SlidePhysics.startJump(velocity,impulse,DT);
+            }
+        } else if (groundKeys) {
+            horizontal = s.precision.groundInput(velocity,wishDirection,wishSpeed,sprintSpeed(player),
+                    acceleration / SlideConfig.GROUND_ACCELERATION, friction / SlideConfig.GROUND_FRICTION,
+                    DT,SlideConfig.INTEGRATION_STEPS,s.directionKeys,System.nanoTime());
+            s.resetSteering();
         } else {
-            horizontal = SlidePhysics.integrate(velocity, wishDirection, wishSpeed, acceleration, projectionCap,
-                    friction, stopSpeed, DT, SlideConfig.INTEGRATION_STEPS);
+            horizontal = dev.unikon.axle.physics.PrecisionMovement.ground(velocity,
+                    wishDirection, wishSpeed, sprintSpeed(player), acceleration / SlideConfig.GROUND_ACCELERATION,
+                    friction / SlideConfig.GROUND_FRICTION, DT, SlideConfig.INTEGRATION_STEPS);
         }
         if (s.edgeSlideAccelerationTicks > 0) {
             s.edgeSlideAccelerationTicks--;
@@ -391,7 +483,12 @@ public final class SlideController {
         }
 
         double ySpeed = grounded ? 0.0 : incoming.y * 20.0;
-        double gravity = SlideConfig.GRAVITY * player.getGravity() / 0.08;
+        // Both modes keep the same gravity below the takeoff platform.
+        double baseGravity;
+        if (s.boots.running()) baseGravity=0;
+        else if (s.boots.boosted(player.tickCount)) baseGravity=s.boots.gravity(player.tickCount,true);
+        else baseGravity=s.pro.traversalGravity>0 ? s.pro.traversalGravity : SlideConfig.AIR_GRAVITY;
+        double gravity=baseGravity * player.getGravity() / 0.08;
         if (ySpeed <= 0.0 && player.hasEffect(MobEffects.SLOW_FALLING)) gravity = Math.min(gravity, 4.0);
         boolean levitating = player.hasEffect(MobEffects.LEVITATION);
         double levitationEnd = ySpeed;
@@ -406,12 +503,18 @@ public final class SlideController {
         if (grounded && dy == 0.0) dy = -0.000001; // Contact probe for a zero-gravity attribute.
         if (!grounded && !s.wantsSneak && s.canClearJumpStep && dy > 0.0
                 && player.tickCount - s.lastJumpTick <= 7) {
-            var overStep = StepCollision.jumpStepMotion(player, s.jumpStartY, wishDirection, wishSpeed, horizontal, dy);
+            // Keep the face that actually clipped this jump, even when contact
+            // predates the short wall-kick buffer. Never add to lateral speed.
+            Vec2 axis = s.stepFace.equals(Vec2.ZERO) ? wishDirection : s.stepFace.scale(-1);
+            double approach = Math.max(0, wishDirection.dot(axis));
+            var overStep = StepCollision.jumpStepMotion(player, s.jumpStartY, axis, wishSpeed * approach, horizontal, dy);
             if (overStep != horizontal) {
                 horizontal = overStep;
                 s.canClearJumpStep = false;
             }
         }
+        if (s.pro.mantleArc && baseGravity == s.pro.traversalGravity && !levitating && gravity > 0 && ySpeed < 0 && dy < 0)
+            horizontal = StepCollision.finishMantleArc(player, horizontal, -ySpeed, gravity, -dy);
         double oldY = player.getY();
         player.setDeltaMovement(horizontal.velocity().x() * DT, halfStepY * DT, horizontal.velocity().z() * DT);
         // One real move per MC tick: block friction, honey/slime, fall damage and auto-jump are not multiplied by substeps.
@@ -423,10 +526,21 @@ public final class SlideController {
             s.turnKickTick = -1;
         } else if (!grounded && player.horizontalCollision) {
             s.wallImpact.record(horizontal.velocity(), velocity, player.tickCount);
+            // A clipped approach may immediately rebound without entering a climb.
+            if (SlideConfig.WALL_ENABLED.get()) {
+                MovementSounds.contact(player, s, s.wallImpact.face(player.tickCount));
+            }
+            if (s.canClearJumpStep && dy > 0) {
+                Vec2 face = s.wallImpact.face(player.tickCount);
+                if (!face.equals(Vec2.ZERO)) s.stepFace = face;
+            }
+        }
+        if (s.wasGrounded && !player.onGround() && !s.coyoteSpent) {
+            s.fatigueArmed = false;
+            s.fatigueLanding = -1;
         }
         if (grounded && !player.onGround() && dy < 0.0 && !player.horizontalCollision) {
             if (s.sliding()) {
-                velocity = edgeSlideVelocity(s, velocity);
                 startEdgeSlidePush(s, velocity);
             } else if (!s.active()) {
                 s.lastStepOffTick = player.tickCount;
@@ -438,32 +552,51 @@ public final class SlideController {
         double heightDelta = player.getY() - oldY;
         // A positive grounded height change is a collision step-up, not a slope.
         // Charging slope energy for the step can zero a slow slide after it clears the lip.
-        if (s.sliding() && !(s.peakTicksRemaining == 0 && !s.entryActive && s.wishDirection.length() == 0.0) && grounded && player.onGround()
-                && heightDelta < 0.0 && heightDelta >= -0.60001) {
+        if (s.sliding() && grounded && player.onGround()
+                && heightDelta < 0.0 && heightDelta >= -StepCollision.MAX_SLIDE_DROP - 1.0E-5) {
+            s.slideDescended = true;
             velocity = SlidePhysics.slopeSpeed(velocity, heightDelta,
-                    SlideConfig.SLOPE_GRAVITY, SlideConfig.MAX_SLOPE_SPEED);
+                    SlideConfig.SLOPE_GRAVITY, SlidePhysics.downhillLimit(SlideConfig.value(SlideConfig.SPRINT_SPEED)));
         }
-        // Apply the same per-slide peak even after slope energy conversion.
+        // The entry ceiling never clips externally acquired or downhill speed.
         if (s.sliding()) {
-            velocity = SlidePhysics.capSpeed(velocity, s.slideTargetSpeed);
             s.previousSlideFovSpeedProgress = s.slideFovSpeedProgress;
             if (s.slideFovSpeedProgress < 1.0) {
-                // The configured ramp duration ends the boost, not the FOV
-                // buildup. Only real movement reaching the speed cap latches it.
                 s.slideFovSpeedProgress = SlideFovBlend.speedProgress(
-                        s.slideFovHasRamp ? s.entryStartSpeed : 0.0,
+                        s.slideBoosted ? s.entryStartSpeed : 0.0,
                         s.slideTargetSpeed, velocity.length());
             }
+        }
+        if (!grounded && player.onGround() && !s.wasGrounded && halfStepY < 0) {
+            double stun = baseGravity>0
+                    ? dev.unikon.axle.physics.PrecisionMovement.fallStun(-halfStepY,baseGravity) : 0;
+            if (stun>0) {
+                if (player.horizontalCollision && horizontal.velocity().length()>.3) stun=0;
+                else {
+                    Vec2 rim=SurfaceMotion.rim(player,velocity);
+                    if (rim.length()>.9) {
+                        velocity=dev.unikon.axle.physics.SurfacePhysics.rim(velocity,rim,-halfStepY);
+                        stun=0;
+                    }
+                }
+            }
+            s.stunUntil = player.tickCount + Math.round(20 * stun);
+            if (stun > 0) velocity = velocity.scale(1-stun);
         }
         double finalY;
         if (player.onGround() && collided.y <= 0.0) finalY = 0.0;
         else if (levitating) finalY = Math.abs(collided.y - halfStepY * DT) < 1.0E-9 ? levitationEnd : collided.y * 20.0;
         else finalY = collided.y * 20.0 - gravity * DT * 0.5;
+        if (s.boots.launching(player.tickCount) && halfStepY>0
+                && heightDelta<dy-1e-5 && !levitating) {
+            velocity=s.pro.redirectRoof(player,s,velocity,halfStepY);
+            s.boots.roofContact();
+            finalY=0;
+        }
         player.setDeltaMovement(velocity.x() * DT, finalY * DT, velocity.z() * DT);
         if (!player.onGround()) s.lastAirFallSpeed = Math.max(s.lastAirFallSpeed, -finalY);
         boolean currentlyGrounded = player.onGround();
         if (player.horizontalCollision) {
-            s.wallExit.clear();
             s.edgeSlideAccelerationTicks = 0;
         }
         if (currentlyGrounded && !s.wasGrounded) recordLanding(player, s, Math.max(s.lastAirFallSpeed, -halfStepY));
@@ -476,24 +609,31 @@ public final class SlideController {
     }
 
     private static void recordLanding(Player player, SlideState state, double fallSpeed) {
+        state.boots.land(player.tickCount);
+        state.pro.ground();
+        state.mantleLurchBlocked = false;
         state.lastLandingTick = player.tickCount;
+        state.fatigueLanding = state.fatigueArmed ? player.tickCount : -1;
         state.landingFallSpeed = fallSpeed;
         if (state.phase == SlideState.Phase.AIRBORNE) state.lastMomentumLandingTick = player.tickCount;
     }
 
     private static double movementSpeed(Player player) {
         boolean sprinting = (player.isSprinting() || state(player).reloadSprintMovement) && !player.isShiftKeyDown();
-        return sprinting ? sprintSpeed(player) : SlideConfig.WALK_SPEED * movementAttributeScale(player);
-    }
-
-    private static Vec2 edgeSlideVelocity(SlideState state, Vec2 velocity) {
-        if (!state.entryActive) return velocity;
-        return SlidePhysics.finishEdgeSlideEntry(velocity, state.entryStartSpeed, state.slideTargetSpeed,
-                state.entryElapsed, SlideConfig.ENTRY_DURATION, SlideConfig.ENTRY_CURVE_EXPONENT);
+        return sprintSpeed(player) * (sprinting ? 1 : 199.525/299);
     }
 
     private static void startEdgeSlidePush(SlideState state, Vec2 velocity) {
-        state.edgeSlideAcceleration = velocity.normalized().scale(ApexTraversalPhysics.EDGE_SLIDE_HORIZONTAL_ACCELERATION);
+        if (!state.slideBoosted) return;
+        double acceleration = ApexTraversalPhysics.EDGE_SLIDE_HORIZONTAL_ACCELERATION;
+        // A final unsupported step can add two ticks of edge acceleration.
+        // Limit that contribution only for a slide that descended this run.
+        if (state.slideDescended) {
+            acceleration = SlidePhysics.downhillEdgeAcceleration(velocity.length(),
+                    SlideConfig.value(SlideConfig.SPRINT_SPEED), acceleration,
+                    ApexTraversalPhysics.EDGE_SLIDE_ACCELERATION_TICKS * DT);
+        }
+        state.edgeSlideAcceleration = velocity.normalized().scale(acceleration);
         state.edgeSlideAccelerationTicks = ApexTraversalPhysics.EDGE_SLIDE_ACCELERATION_TICKS;
     }
 
@@ -522,10 +662,9 @@ public final class SlideController {
         s.phase = SlideState.Phase.IDLE;
         s.slideFovActive = false;
         s.airTicks = 0;
-        s.entryActive = false;
-        s.entryElapsed = 0.0;
+        s.slideBoosted = false;
+        s.slideAge = 0.0;
         s.slideTargetSpeed = 0.0;
-        s.peakTicksRemaining = 0;
         s.landingSlideQueued = false;
         s.mantleBoostRequested = false;
         releaseCompactIfPossible(player);
@@ -533,21 +672,27 @@ public final class SlideController {
 
     public static void reset(Player player) {
         SlideState s = state(player);
+        s.boots.clear();
+        s.pro.reset();
+        s.stunUntil = 0;
+        s.mantleLurchBlocked = false;
+        s.fatigueArmed = false;
+        s.fatigueLanding = -1;
+        if(s.precision!=null) s.precision.cancel();
+        s.jumpEdgeNanos = 0;
         s.remoteExitPose = 0;
         s.phase = SlideState.Phase.IDLE;
         s.slideFovActive = false;
         s.slideJumpFovRecovery = false;
         s.slideJumpViewTick = -1000;
         s.sprintViewUntil = -1;
+        s.mantleSprintView = false;
         s.landingContinuation = false;
         s.airTicks = 0;
-        s.entryActive = false;
-        s.entryElapsed = 0.0;
-        s.recentSlideStartSpeed = 0.0;
-        s.recentSlidePeak = 0.0;
+        s.slideBoosted = false;
+        s.slideAge = 0.0;
         s.nextBoostTick = 0;
         s.slideTargetSpeed = 0.0;
-        s.peakTicksRemaining = 0;
         s.jumpQueuedUntil = -1;
         s.lastJumpTick = Long.MIN_VALUE / 2;
         s.canClearJumpStep = false;
@@ -569,9 +714,9 @@ public final class SlideController {
         s.wallImpact.clear();
         s.turnKickTick = -1;
         s.soundedWall = Vec2.ZERO;
+        s.lastWallSoundTick = -1000;
         s.releasedHangWall = Vec2.ZERO;
         s.departingWall = Vec2.ZERO;
-        s.wallExit.clear();
         s.wallCarry.clear();
         s.wallContactTick = -1000;
         s.climbedWallFace = false;
@@ -583,12 +728,12 @@ public final class SlideController {
         s.mantleTicks = 0;
         s.mantleBoostDirection = Vec2.ZERO;
         s.mantleFromHang = false;
-        s.pendingAirTap = Vec2.ZERO;
-        s.pendingAirTurn = 0.0;
-        s.previousInputYaw = Float.NaN;
+        s.resetSteering();
         s.mantleFallGraceUntil = -1;
         s.serverMantleBoostIntent = false;
         s.lastLedgeCueTick = Long.MIN_VALUE / 2;
+        s.lastDashTick = s.previousDashTick = Long.MIN_VALUE / 2;
+        s.lastGlideTick = Long.MIN_VALUE / 2;
         s.lastMantleBoostTick = Long.MIN_VALUE / 2;
         s.mantleEdgeReleaseUntil = -1;
         s.lastStepOffTick = Long.MIN_VALUE / 2;
@@ -674,21 +819,18 @@ public final class SlideController {
                     var motion = player.getDeltaMovement();
                     s.entryStartSpeed = Math.hypot(motion.x, motion.z) * 20.0;
                     s.slideTargetSpeed = SlideCap.slideTargetSpeed(s.entryStartSpeed);
-                    s.entryElapsed = 0.0;
-                    s.entryActive = false;
-                    s.peakTicksRemaining = SlideConfig.PEAK_WINDOW_TICKS;
+                    s.slideAge = 0.0;
+                    s.slideBoosted = false;
                     s.slideFovActive = true;
                     s.landingContinuation = false;
                     s.slideFovEntry++;
                     s.slidePoseStartTick = player.tickCount;
-                    s.slideFovHasRamp = false;
                     s.slideFovSpeedProgress = SlideFovBlend.speedProgress(
                             0.0, s.slideTargetSpeed, s.entryStartSpeed);
                     s.previousSlideFovSpeedProgress = s.slideFovSpeedProgress;
                     s.slideJumpFovRecovery = false;
                 } else {
-                    s.entryActive = false;
-                    s.peakTicksRemaining = 0;
+                    s.slideBoosted = false;
                     if (accepted != SlideState.Phase.AIRBORNE) s.slideFovActive = false;
                 }
             }

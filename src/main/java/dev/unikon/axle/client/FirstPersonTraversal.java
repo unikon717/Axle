@@ -45,14 +45,16 @@ public final class FirstPersonTraversal {
         }
         SlideState state = SlideController.state(p);
         // Stamp the launch on this player's animation clock, not the network callback's tick.
-        if (!p.isLocalPlayer() && state.remoteExitPose == ExitPose.MANTLE_BOOST)
+        if (!p.isLocalPlayer() && ExitPose.boost(state.remoteExitPose)) {
             state.lastMantleBoostTick = p.tickCount;
+            if(state.remoteExitPose==ExitPose.SUPERGLIDE) state.lastGlideTick=p.tickCount;
+        }
         TraversalAnimationIntent.advance(p);
         boolean contact = TraversalRig.advance(p, state);
         state.remoteExitPose = ExitPose.NONE;
         if (!p.isLocalPlayer()) return;
         if (contact && state.climbedWallFace)
-            MovementSounds.wall(p, state.wallNormal, false);
+            MovementSounds.climbStroke(p, state);
         previousStow = stow;
         if (hideForAction(p)) {
             stow = 1;
@@ -89,7 +91,7 @@ public final class FirstPersonTraversal {
         float jumpPose = jumpAge>=0 && jumpAge<6
                 ? Mth.sin(Mth.clamp(jumpAge / 6.0F, 0.0F, 1.0F) * Mth.PI) : 0.0F;
         float boostAge = player.tickCount - state.lastMantleBoostTick + partial;
-        float boostPose = Mth.sin(Mth.clamp(boostAge / 9.0F, 0.0F, 1.0F) * Mth.PI);
+        float boostPose = Mth.sin(Mth.clamp(boostAge / (state.lastGlideTick==state.lastMantleBoostTick?13.0F:9.0F), 0.0F, 1.0F) * Mth.PI);
         if (!player.isUsingItem()) {
             float side = player.getMainArm() == HumanoidArm.RIGHT ? 1.0F : -1.0F;
             if (event.getHand() == InteractionHand.OFF_HAND) side = -side;
@@ -188,8 +190,13 @@ public final class FirstPersonTraversal {
                     from=reachTip(entry,eye,joint,sign,approach,entry.weight());
                 }
                 float plant=TraversalRig.ease(time/(leading?1.85F:2.35F));
-                Vec3 brace=side.scale(sign*(leading?.408:.352)).add(n.scale(-.50))
-                        .add(0,leading?-.515:-.442,0);
+                // At a narrow FOV the old half-block drop hid both hands below
+                // the viewport. Plant near the lower corners, then let the body
+                // pass the supporting hand before withdrawing it.
+                double halfHeight=.50*Math.tan(Math.toRadians(Math.min(94,mc.options.fov().get())*.5));
+                double drop=halfHeight*((leading?.65:.55)+.16*TraversalRig.ease((time-2)/3));
+                double width=Math.min(leading?.392:.346,halfHeight*(leading?1.24:1.09));
+                Vec3 brace=side.scale(sign*width).add(n.scale(-.50)).add(0,-drop,0);
                 Vec3 stowed=viewSide.scale(sign*.55).add(view.scale(-.13)).add(0,-.74,0);
                 tip=from.lerp(brace,plant).lerp(stowed,withdraw);
                 shoulder=start.add(n.scale(-.095*(1-plant))).add(0,-.048*plant,0)

@@ -40,10 +40,23 @@ public final class SlideCameraMath {
     }
 
     /** Visual pulse only. It never determines boost speed or its duration. */
-    public static double mantleBoostFovBonus(double elapsedTicks) {
+    public static double mantleBoostFovBonus(double elapsedTicks, boolean glide) {
         double rise = Math.clamp(elapsedTicks / 2.0, 0.0, 1.0);
-        double fall = Math.clamp((elapsedTicks - 2.0) / 11.0, 0.0, 1.0);
-        return 0.10 * smoothStep(rise) * (1.0 - smoothStep(fall));
+        double fall = Math.clamp((elapsedTicks - 4.0) / 22.0, 0.0, 1.0);
+        return (glide ? 0.12 : 0.10) * smoothStep(rise) * (1.0 - smoothStep(fall));
+    }
+
+    /** Match Superglide. Keep the previous pulse alive while a second dash rises. */
+    public static double dashFovBonus(double age, double previousAge) {
+        if (age >= 26) return 0;
+        return Math.max(mantleBoostFovBonus(age, true), mantleBoostFovBonus(previousAge, true));
+    }
+
+    /** Keep the incoming sprint baseline through the first landing/slide
+     * decision, then hand it back gradually even if W was released midair. */
+    public static double mantleSprintWeight(double ticks) {
+        if (ticks < 0 || ticks >= 32) return 0;
+        return 1 - smoothStep(Math.clamp((ticks - 16) / 16.0, 0.0, 1.0));
     }
 
     private static double smoothStep(double t) {

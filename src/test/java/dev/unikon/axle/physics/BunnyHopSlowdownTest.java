@@ -22,9 +22,9 @@ public final class BunnyHopSlowdownTest {
                     close(next.x(),-.6*after);
                     close(next.z(),.8*after);
                     var air=next;
-                    for(int tick=0;tick<11;tick++){
-                        check(SlidePhysics.inJumpFlight(123,122,123+tick), "early drag");
-                        var step=SlidePhysics.airMotion(air,.05,true,false);
+                    for(int tick=0;tick<15;tick++){
+                        check(SlidePhysics.inJumpFlight(123,122,123+tick), "early gravity transition");
+                        var step=SlidePhysics.coastInAir(air,.05);
                         close(step.displacement().length(),after*.05);
                         air=step.velocity();
                     }
@@ -34,7 +34,7 @@ public final class BunnyHopSlowdownTest {
                 }
             }
         }
-        check(!SlidePhysics.inJumpFlight(123,122,134), "long falls must retain drag");
+        check(!SlidePhysics.inJumpFlight(123,122,138), "long falls need ordinary gravity");
         check(!SlidePhysics.inJumpFlight(123,126,128), "reused jump after landing");
         check(!SlidePhysics.inJumpFlight(Long.MIN_VALUE/2,1,128), "wall exit");
         var v=new Vec2(7.95,0);
@@ -43,12 +43,11 @@ public final class BunnyHopSlowdownTest {
             close(v.length(),6.06+1.89*Math.pow(.8,hop));
         }
         for(int i=0;i<100;i++){
-            v=SlidePhysics.jumpTap(v,new Vec2(.28,.28),6.06);
-            close(v.length(),6.834144);
+            v=AirControl.steer(v,5,0,.05,6.06);
+            check(v.length()<=6.834144+1e-8,"no steering speed gain");
         }
         check(v.z()>0,"steering lost");
-        close(SlidePhysics.jumpTap(Vec2.ZERO,new Vec2(.28,0),6.06).length(),.28);
-        close(SlidePhysics.jumpTap(new Vec2(18,0),new Vec2(.28,0),6.06).length(),18);
+        close(AirControl.steer(new Vec2(18,0),4,0,.05,6.06).length(),18);
         for (int sign : new int[]{-1,1}) {
             for (int yaw : new int[]{30,90,135,180}) {
                 for (int frames : new int[]{1,3,8,11,16}) {
@@ -56,8 +55,8 @@ public final class BunnyHopSlowdownTest {
                     for(int f=0;f<frames;f++){
                         double angle=SlidePhysics.airSteerAngle(sign<0 ? 4 : 8,
                                 yaw==180 && frames==1 ? -180 : sign*yaw/(double)frames);
-                        var turned=SlidePhysics.steerAir(sliding,angle,new Vec2(0,-.28),6.06);
-                        var step=SlidePhysics.airMotion(turned,.05,false,angle!=0);
+                        var turned=SlidePhysics.rotateHorizontal(sliding,angle);
+                        var step=SlidePhysics.coastInAir(turned,.05);
                         sliding=step.velocity();
                         close(sliding.length(),8.01);
                         close(step.displacement().length(),8.01*.05);
@@ -67,7 +66,7 @@ public final class BunnyHopSlowdownTest {
                 }
             }
         }
-        close(SlidePhysics.airMotion(new Vec2(0,10),.05,false,false).velocity().length(),9.85);
+        close(SlidePhysics.coastInAir(new Vec2(0,10),.05).velocity().length(),10);
         System.out.println("40 left/right turns: 30-180 degrees, W re-press, speed, distance and free fall passed");
         System.out.println("Hop carry: 14448 takeoffs, 158928 air ticks, tap steering and landing reset passed");
     }

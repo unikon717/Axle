@@ -1,6 +1,7 @@
 package dev.unikon.axle.network;
 
 import dev.unikon.axle.config.SlideConfig;
+import dev.unikon.axle.physics.BootPose;
 import dev.unikon.axle.compat.TaczReloadState;
 import dev.unikon.axle.movement.SlideController;
 import dev.unikon.axle.movement.SlideState;
@@ -30,7 +31,8 @@ public final class SlideNetwork {
     public static void publishClientState(Player player, boolean heartbeatAllowed) {
         SlideState s = SlideController.state(player);
         boolean mantleBoost = s.phase == SlideState.Phase.MANTLING && s.mantleBoostRequested && SlideConfig.boostEnabled();
-        boolean changed = s.publishedPhase != s.phase || s.publishedCompact != s.compact
+        byte boot = s.boots.pose.active(player.tickCount);
+        boolean changed = s.publishedBoot != boot || s.publishedPhase != s.phase || s.publishedCompact != s.compact
                 || s.publishedMantleBoost != mantleBoost;
         // Only space out unchanged, non-compact flight. Entry, exit, authorization,
         // and the server ACK for every sequence remain immediate. Timeout is 40 ticks.
@@ -42,10 +44,12 @@ public final class SlideNetwork {
                 && s.slideJumpViewTick == player.tickCount) exit = ExitPose.SLIDE_JUMP;
         if (s.publishedPhase == SlideState.Phase.MANTLING) {
             if (s.phase == SlideState.Phase.AIRBORNE && s.lastMantleBoostTick == player.tickCount)
-                exit = ExitPose.MANTLE_BOOST;
+                exit = s.lastGlideTick==player.tickCount ? ExitPose.SUPERGLIDE : ExitPose.MANTLE_BOOST;
             else if (s.phase == SlideState.Phase.IDLE && s.mantleRecoveryUntil >= player.tickCount)
                 exit = ExitPose.MANTLE_LAND;
         }
+        if (exit == ExitPose.NONE) exit = boot;
+        s.publishedBoot = boot;
         s.publishedPhase = s.phase;
         s.publishedCompact = s.compact;
         s.publishedMantleBoost = mantleBoost;
@@ -81,9 +85,10 @@ public final class SlideNetwork {
         // A late input can arrive after the vanilla ground packet. In that case a
         // same-phase MANTLING request is rejected, even though the exit is valid.
         // Validate the lip for the pose only. Do not grant fall grace or momentum.
-        boolean boostPose = accepted && payload.exitPose() == ExitPose.MANTLE_BOOST
+        boolean boostPose = accepted && ExitPose.boost(payload.exitPose())
                 && previous == SlideState.Phase.MANTLING && requested == SlideState.Phase.AIRBORNE
-                && !s.mantleFromHang && SlideConfig.WALL_ENABLED.get() && SlideConfig.boostEnabled()
+                && !s.mantleFromHang && SlideConfig.WALL_ENABLED.get()
+                && (payload.exitPose()==ExitPose.SUPERGLIDE || SlideConfig.boostEnabled())
                 && (s.serverMantleBoostIntent || ExitPose.atLip(player.tickCount - s.serverMantleStartTick,
                     SlideConfig.mantleTicks(), player.position().distanceToSqr(s.mantleTarget))
                     && WallTraversal.validLedge(player, s));
@@ -96,10 +101,12 @@ public final class SlideNetwork {
             } else if (requested == SlideState.Phase.MANTLING) {
                 s.pendingMantleArrivalUntil = -1;
                 if (previous != requested) {
-                    // Vanilla gravity accumulates on the server between climb packets.
-                    // Don't let that stale fall invalidate the newly verified ledge.
+                    // An accepted catch and pull-up can arrive in one server tick.
+                    // No hanging tick has then stopped the preceding free fall.
+                    // Keep tangential motion, ascent and the normal geometry checks.
                     Vec3 motion = player.getDeltaMovement();
-                    if (previous == SlideState.Phase.CLIMBING && motion.y < 0.0)
+                    if ((previous == SlideState.Phase.CLIMBING || previous == SlideState.Phase.HANGING)
+                            && motion.y < 0.0)
                         player.setDeltaMovement(motion.x, 0.0, motion.z);
                     s.serverMantleStartTick = player.tickCount;
                     s.serverMantleBoostIntent = false;
@@ -120,8 +127,7 @@ public final class SlideNetwork {
                     s.lastSlideTick = player.tickCount;
                     SlideController.setCompact(player, true);
                 } else {
-                    s.entryActive = false;
-                    s.peakTicksRemaining = 0;
+                    s.slideBoosted = false;
                     SlideController.releaseCompactIfPossible(player);
                 }
             }
@@ -131,7 +137,15 @@ public final class SlideNetwork {
             SlideController.releaseCompactIfPossible(player);
         }
 
-        boolean changed = previous != s.phase || oldCompact != s.compact;
+        // Cosmetic only. Never grant a collision flag or a velocity from a pose byte.
+        byte previousBoot = s.boots.pose.pose();
+        if (accepted) {
+            byte boot = requested == SlideState.Phase.IDLE || requested == SlideState.Phase.AIRBORNE
+                    ? s.boots.validatePose(player,payload.exitPose()) : BootPose.NONE;
+            s.boots.pose.set(boot,player.tickCount);
+        }
+        boolean changed = previous != s.phase || oldCompact != s.compact
+                || previousBoot != s.boots.pose.pose();
         if (changed) {
             s.serverRevision++;
             s.lastTrackingBroadcastTick = player.tickCount;
@@ -155,8 +169,8 @@ public final class SlideNetwork {
             case SLIDING -> validLandingSlide(player, s, horizontal)
                     || grounded && (
                     previous == SlideState.Phase.SLIDING && horizontal >= SlideConfig.END_SPEED * 0.5
-                    || horizontal >= SlideConfig.ENTRY_SPEED
-                    || horizontal >= SlideConfig.ENTRY_SPEED * 0.75
+                    || horizontal >= SlideConfig.entrySpeed()
+                    || horizontal >= SlideConfig.entrySpeed() * 0.75
                     && (player.isSprinting() || player.tickCount - s.lastSprintTick <= 5
                         || previous == SlideState.Phase.AIRBORNE)
                     || horizontal >= SlideController.reloadSlideEntrySpeed(player) * 0.75 && TaczReloadState.active(player));
@@ -197,7 +211,7 @@ public final class SlideNetwork {
             double distance = Math.hypot(player.getX() - state.previousX, player.getZ() - state.previousZ);
             if (distance < 4.0) speed = Math.max(speed, distance * 20.0);
         }
-        double minimum = Math.min(SlideConfig.END_SPEED, SlideConfig.AIR_SLIDE_HORIZONTAL) * 0.75;
+        double minimum = SlideConfig.END_SPEED * 0.75;
         return speed >= minimum && (player.onGround()
                 || !player.level().noCollision(player, player.getBoundingBox().move(0.0, -0.06, 0.0)));
     }
@@ -279,6 +293,7 @@ public final class SlideNetwork {
                 s.remoteExitPose = ExitPose.filter(payload.exitPose(), s.phase, authority, true);
             }
         }
+        if (!local) s.boots.pose.set(payload.exitPose(),player.tickCount);
         SlideController.reconcileServerState(player, authority, payload.compact());
         if (local) {
             s.publishedPhase = authority;
@@ -293,6 +308,7 @@ public final class SlideNetwork {
 
     private static SlideStatePayload snapshot(Player player, byte exit) {
         SlideState s = SlideController.state(player);
+        if (exit == ExitPose.NONE) exit = s.boots.pose.active(player.tickCount);
         return new SlideStatePayload(player.getId(), s.serverRevision, s.receivedSequence,
                 s.phase.ordinal(), s.compact, exit);
     }

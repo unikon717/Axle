@@ -2,7 +2,7 @@
 def port = tasks.register('forgeSources', Sync) {
     inputs.file('sources.gradle')
     from('../src/main/java')
-    exclude '**/TaczReloadSpeed.java'
+    exclude '**/TaczReloadSpeed.java','**/BootEquipment.java'
     into(layout.buildDirectory.dir('generated/axle'))
     exclude '**/Axle.java','**/AxleClient.java','**/SlideIntentPayload.java','**/SlideStatePayload.java'
     filteringCharset = 'UTF-8'
@@ -13,6 +13,7 @@ def port = tasks.register('forgeSources', Sync) {
         x=x.replace('target = "Lnet/minecraft/world/entity/Entity;maxUpStep()F"', 'remap = false, target = "Lnet/minecraft/world/entity/Entity;getStepHeight()F"')
         x=x.replace('player.getBlockPosBelowThatAffectsMyMovement()', '((dev.unikon.axle.mixin.MovementBlockAccessor) player).axle$movementBlock()')
         x=x.replace('event.getCamera().getPartialTickTime()', 'Minecraft.getInstance().getFrameTime()')
+           .replace('mc.getTimer().getGameTimeDeltaPartialTick(true)', 'mc.getFrameTime()')
            .replace('player.getGravity()', 'player.getAttributeValue(net.minecraftforge.common.ForgeMod.ENTITY_GRAVITY.get())')
            .replace('public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {', 'public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {')
            .replace('super.renderBackground(graphics, mouseX, mouseY, partialTick);', 'super.renderBackground(graphics); super.render(graphics, mouseX, mouseY, partialTick);')
@@ -82,6 +83,7 @@ def legacyTests = tasks.register('forgeTestSources', Sync) {
     from('../src/test/java')
     into(layout.buildDirectory.dir('generated/legacyTests'))
     filteringCharset = 'UTF-8'
+    filter { String x -> x.replace('Math.clamp(', 'dev.unikon.axle.LegacyMath.clamp(') }
     filesMatching('**/KneeMeshTest.java') {
         filter { String x ->
             x.replace('cube.compile(pose,original,0,0,-1)', 'cube.compile(pose,original,0,0,1,1,1,1)')

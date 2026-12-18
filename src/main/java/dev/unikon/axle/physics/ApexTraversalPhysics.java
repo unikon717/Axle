@@ -4,9 +4,6 @@ import dev.unikon.axle.physics.SlidePhysics.Vec2;
 
 /** Source/Apex traversal decisions in blocks, seconds and blocks/second. */
 public final class ApexTraversalPhysics {
-    // Front-load the former four-tick push. At 20 Hz and .985 drag this
-    // preserves the first 200ms of horizontal travel to within a centimetre.
-    public static final double MANTLE_HORIZONTAL_IMPULSE = 4.1;
     public static final int EDGE_SLIDE_ACCELERATION_TICKS = 2;
     public static final double EDGE_SLIDE_HORIZONTAL_ACCELERATION = 10.0;
 
@@ -114,16 +111,17 @@ public final class ApexTraversalPhysics {
         return Math.max(-slip, incomingY - slip * 0.45);
     }
 
-    // Keep the horizontal calibration of existing speed sliders. The vertical
-    // launch is independent, so changing speed won't change obstacle clearance.
-    private static final double MANTLE_HORIZONTAL_SCALE = Math.cos(Math.toRadians(17.0));
+    public static SlidePhysics.JumpVelocity mantleTakeoff(Vec2 direction, boolean glide,
+            double sprint, double configured) {
+        double speed = PrecisionMovement.takeoffSpeed(glide, sprint, configured);
+        return new SlidePhysics.JumpVelocity(direction.normalized().scale(speed),
+                // Fixed vertical impulses in blocks/s. Sprint settings affect
+                // reach, not clearance or airtime above the landing surface.
+                glide ? 5.8 : 7.0);
+    }
 
-    public static SlidePhysics.JumpVelocity mantleBoost(Vec2 direction, double speed,
-                                                        double rise, double normalGravity) {
-        double horizontal = speed * MANTLE_HORIZONTAL_SCALE + MANTLE_HORIZONTAL_IMPULSE;
-        // Single launch impulse. Existing gravity attributes, collisions, air
-        // drag and steering govern every tick from here, including low ceilings.
-        return new SlidePhysics.JumpVelocity(direction.normalized().scale(horizontal),
-                Math.sqrt(2.0 * normalGravity * rise));
+    /** Time to a supported surface during a descending step, in seconds. */
+    public static double landingTime(double down, double gravity, double drop) {
+        return 2 * drop / (down + Math.sqrt(down * down + 2 * gravity * drop));
     }
 }

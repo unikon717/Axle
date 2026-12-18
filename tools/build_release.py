@@ -18,6 +18,9 @@ def build(mc):
                    env=dict(os.environ, JAVA_HOME=jdk), check=True)
     if mc != "1.21":
         fabric = ROOT / "fabric"
+        # Clear only this Minecraft target before generating its loader sources.
+        subprocess.run([fabric / WRAPPER, *flags, "clean"], cwd=fabric, check=True,
+                       env=dict(os.environ, JAVA_HOME=os.environ["JAVA25_HOME"]))
         subprocess.run([sys.executable, "prepare.py", mc], cwd=fabric, check=True)
         subprocess.run([fabric / WRAPPER, *flags, "build"], cwd=fabric, check=True,
                        env=dict(os.environ, JAVA_HOME=os.environ["JAVA25_HOME"]))

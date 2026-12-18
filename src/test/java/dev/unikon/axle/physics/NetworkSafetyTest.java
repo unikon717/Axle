@@ -24,7 +24,7 @@ public final class NetworkSafetyTest {
             for (int i = Byte.MIN_VALUE; i <= Byte.MAX_VALUE; i++) {
                 byte hint = (byte)i;
                 boolean jump = hint == ExitPose.SLIDE_JUMP && from == Phase.SLIDING && to == Phase.AIRBORNE;
-                boolean boost = hint == ExitPose.MANTLE_BOOST && from == Phase.MANTLING && to == Phase.AIRBORNE;
+                boolean boost = (hint == ExitPose.MANTLE_BOOST || hint == ExitPose.SUPERGLIDE) && from == Phase.MANTLING && to == Phase.AIRBORNE;
                 boolean land = hint == ExitPose.MANTLE_LAND && from == Phase.MANTLING && to == Phase.IDLE;
                 check(ExitPose.filter(hint, from, to, false) == (jump || land ? hint : 0), "unapproved exit");
                 check(ExitPose.filter(hint, from, to, true) == (jump || land || boost ? hint : 0), "exit transition");

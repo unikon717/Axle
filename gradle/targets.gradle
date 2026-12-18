@@ -19,16 +19,19 @@ layout.buildDirectory.set(file("build/$mc"))
 def layers = (['src/main/java'] + spec[2].collect { "ports/$it" }).reverse()
 def assembled = tasks.register('assembleSources', Sync) {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    inputs.file('gradle/targets.gradle')
     layers.each { from(it) }
     if (spec[2].contains('modern')) exclude '**/Punchy*Mixin.java', '**/FirstPersonPoseMixin.java'
     // Names shared by several gameplay classes changed together in the avatar update.
     if (spec[2].contains('modern')) {
         filteringCharset = 'UTF-8'
         filter { String line ->
-            line = line.replace('dev.unikon.axle.physics.MovementEnvironmentMath.keyboardScale(', 'dev.unikon.axle.physics.ModernInput.keyboardScale(')
+            line = line.replace('mc.getWindow().getWindow()', 'mc.getWindow().handle()')
+                       .replace('mc.getTimer()', 'mc.getDeltaTracker()')
+                       .replace('dev.unikon.axle.physics.MovementEnvironmentMath.keyboardScale(', 'dev.unikon.axle.physics.ModernInput.keyboardScale(')
+                       .replace('arm.getInitialPose().x,', 'arm.getInitialPose().x(),')
                        .replace('.isClientSide', '.isClientSide()')
-                       .replace('player.playNotifySound(', 'player.playSound(')
-                       .replace('), player.getSoundSource(),', '),').replace('AMETHYST_BLOCK_PLACE, player.getSoundSource(),','AMETHYST_BLOCK_PLACE,')
+                       .replaceAll(/(\w+)\.playNotifySound\((.+), \1\.getSoundSource\(\),/, '$1.playSound($2,')
                        .replace(', bus = EventBusSubscriber.Bus.MOD','')
                        .replace('ResourceLocation','Identifier')
                        .replace('.hasImpulse', '.needsSync')
@@ -44,11 +47,12 @@ def assembled = tasks.register('assembleSources', Sync) {
                            .replace('SoundEvents.AMETHYST_BLOCK_PLACE','net.minecraft.sounds.SoundEvent.createVariableRangeEvent(net.minecraft.resources.Identifier.withDefaultNamespace("block.amethyst_block.place"))')
             }
             if (mc.startsWith('26.')) {
-                line = line.replace('.renderOutline(','.outline(').replace('.hLine(','.horizontalLine(').replace('.vLine(','.verticalLine(')
+                line = line.replace('player.displayClientMessage(message, true);','player.sendOverlayMessage(message);')
+                           .replace('.renderOutline(','.outline(').replace('.hLine(','.horizontalLine(').replace('.vLine(','.verticalLine(')
                            .replace('GuiGraphics','GuiGraphicsExtractor').replace('renderBackground(', 'extractBackground(')
                            .replace('.drawString(', '.text(').replace('.drawCenteredString(', '.centeredText(')
                 if (mc != '26.1.2') line = line.replace('minecraft.setScreen(', 'minecraft.gui.setScreen(')
-                    .replace('mc.options.hideGui','mc.gui.hud.isHidden()').replace('mc.screen !=','mc.gui.screen() !=')
+                    .replace('mc.options.hideGui','mc.gui.hud.isHidden()').replace('mc.screen !=','mc.gui.screen() !=').replace('mc.getOverlay()', 'mc.gui.overlay()')
                     .replace('.getMainCamera()', '.mainCamera()')
             }
             return line

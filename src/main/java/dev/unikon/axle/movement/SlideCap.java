@@ -7,10 +7,8 @@ import dev.unikon.axle.physics.SlidePhysics;
 public final class SlideCap {
     private SlideCap() {}
 
-    /** Every entry uses the same horizontal speed multiplier. The separate
-     * cooldown only determines whether the acceleration ramp is available. */
-    public static double slideTargetSpeed(double entryHorizontalSpeed) {
-        return SlidePhysics.slideTargetSpeed(entryHorizontalSpeed,
+    public static double slideTargetSpeed(double incoming) {
+        return SlidePhysics.entrySpeed(incoming, SlideConfig.value(SlideConfig.SPRINT_SPEED),
                 SlideConfig.value(SlideConfig.PEAK_SPEED_MULTIPLIER));
     }
 }

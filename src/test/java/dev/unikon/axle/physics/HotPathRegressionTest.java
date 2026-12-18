@@ -2,7 +2,6 @@ package dev.unikon.axle.physics;
 
 import dev.unikon.axle.movement.AirSpeedBudget;
 import dev.unikon.axle.physics.SlidePhysics.SlideParameters;
-import dev.unikon.axle.physics.SlidePhysics.SlideStep;
 import dev.unikon.axle.physics.SlidePhysics.Step;
 import dev.unikon.axle.physics.SlidePhysics.Vec2;
 import java.util.SplittableRandom;
@@ -59,37 +58,23 @@ public final class HotPathRegressionTest {
         return new Step(velocity, displacement);
     }
 
-    private static SlideStep oldSlide(Vec2 velocity, Vec2 direction, double wishSpeed,
-                                      double acceleration, double projectionCap, double friction,
-                                      double stopSpeed, double dt, int substeps, SlideParameters phase) {
-        double h = dt / substeps;
-        double entryTime = phase.entryElapsed();
-        Vec2 displacement = Vec2.ZERO;
-        for (int i = 0; i < substeps; i++) {
-            double startingSpeed = velocity.length();
-            if (phase.entering() && entryTime < phase.entryDuration() - 1.0e-9) {
-                velocity = SlidePhysics.friction(velocity, friction, stopSpeed, h);
-                velocity = SlidePhysics.airAccelerate(velocity, direction, wishSpeed, projectionCap, acceleration, h);
-                double nextTime = Math.min(phase.entryDuration(), entryTime + h);
-                double boost = Math.max(0.0, phase.peakSpeed() - Math.max(phase.entryStartSpeed(), phase.peakSpeed() * 0.65))
-                        * (SlidePhysics.slideRampProgress(nextTime, phase.entryDuration(), phase.entryExponent())
-                                - SlidePhysics.slideRampProgress(entryTime, phase.entryDuration(), phase.entryExponent()));
-                Vec2 boostDirection = velocity.length() > 1.0e-9
-                        ? velocity.normalized() : direction.normalized();
-                velocity = velocity.plus(boostDirection.scale(boost));
-                if (startingSpeed > 0.0 && velocity.length() < startingSpeed && velocity.length() > 0.0) {
-                    velocity = velocity.scale(startingSpeed / velocity.length());
-                }
-                entryTime = nextTime;
-            } else if (!phase.entering()) {
-                velocity = SlidePhysics.friction(velocity,
-                        phase.braking() ? phase.brakeFriction() : friction, stopSpeed, h);
-                velocity = SlidePhysics.airAccelerate(velocity, direction, wishSpeed, projectionCap, acceleration, h);
-            }
-            velocity = SlidePhysics.capSpeed(velocity, phase.peakSpeed());
-            displacement = displacement.plus(velocity.scale(h));
+    private static Step referenceSlide(Vec2 v, Vec2 wish, double target, double accel, double cap,
+                                       double dt, int count, SlideParameters phase) {
+        double h = dt/count;
+        Vec2 distance = Vec2.ZERO;
+        for(int i=0;i<count;i++) {
+            double t=phase.age()+i*h;
+            double start = phase.boosted() ? Math.min(t,.21) : 0;
+            double end = phase.boosted() ? Math.min(t+h,.21) : 0;
+            double speed = v.length()*Math.exp(-310*phase.entryDrag()*(end*end-start*start));
+            double remaining = Math.max(0,h-(end-start));
+            speed = Math.max(0,speed-remaining*(98.9*phase.sprint()/299*phase.brakeDrag()/.6+
+                    .3556*speed*phase.coastDrag()/.05));
+            v = v.normalized().scale(speed);
+            v = SlidePhysics.capSpeed(SlidePhysics.airAccelerate(v,wish,target,cap,accel,h),speed);
+            distance = distance.plus(v.scale(h));
         }
-        return new SlideStep(new Step(velocity, displacement), entryTime);
+        return new Step(v,distance);
     }
 
     public static void main(String[] args) {
@@ -120,15 +105,13 @@ public final class HotPathRegressionTest {
             boolean entering = RANDOM.nextBoolean();
             double duration = RANDOM.nextDouble(0.05, 2);
             double elapsed = RANDOM.nextDouble(0, duration * 1.1);
-            SlideParameters phase = new SlideParameters(entering, elapsed, duration, incoming.length(),
-                    incoming.length() * RANDOM.nextDouble(1.05, 2.9), RANDOM.nextDouble(1, 5),
-                    RANDOM.nextBoolean(), RANDOM.nextDouble(0.1, 12));
-            SlideStep ref = oldSlide(incoming, wish, wishSpeed, acceleration,
-                    Math.max(0, projection), friction, stopSpeed, dt, substeps, phase);
-            SlideStep actual = SlidePhysics.integrateSlide(incoming, wish, wishSpeed,
-                    acceleration, Math.max(0, projection), friction, stopSpeed, dt, substeps, phase);
-            checkStep(actual.motion(), ref.motion());
-            close(actual.entryElapsed(), ref.entryElapsed(), "ramp time");
+            SlideParameters phase = new SlideParameters(entering, elapsed, 6.06,
+                    RANDOM.nextDouble(0,.06),RANDOM.nextDouble(0,.15),RANDOM.nextDouble(.05,2));
+            Step ref = referenceSlide(incoming,wish,wishSpeed,acceleration,
+                    Math.max(0,projection),dt,substeps,phase);
+            Step actual = SlidePhysics.integrateSlide(incoming,wish,wishSpeed,
+                    acceleration,Math.max(0,projection),dt,substeps,phase);
+            checkStep(actual,ref);
         }
         AirSpeedBudget budget = new AirSpeedBudget();
         close(budget.ensure(8.42, 5.61), 8.42, "initial air budget");
@@ -140,8 +123,7 @@ public final class HotPathRegressionTest {
         budget.reset();
         close(budget.ensure(8.42, 14), 14, "land and relaunch creates new budget");
 
-        var params = new SlideCurvePreview.Parameters(5.61234, 1.4, 0.24,
-                3.6, 0.5, 0.1, 2.0, 1.5, 1.4, 2.5);
+        var params = new SlideCurvePreview.Parameters(5.61234,1.4,.02,.05,.6,1.5);
         double[] samples = SlideCurvePreview.sampleCurve(params, 400);
         double duration = params.totalDuration();
         double[] coarse = SlideCurvePreview.sampleCurve(params, 100);

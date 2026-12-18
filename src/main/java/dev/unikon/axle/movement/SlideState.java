@@ -16,6 +16,7 @@ public final class SlideState {
     public net.minecraft.world.entity.Pose precedingForcedPose;
     public boolean sneakWasDown;
     public boolean jumpWasDown;
+    public long jumpEdgeNanos;
     public boolean holdingPillarInput;
     public boolean wantsSneak;
     public boolean landingSlideQueued;
@@ -29,21 +30,19 @@ public final class SlideState {
     public double observedVerticalMotion;
     public long lastSprintTick = Long.MIN_VALUE / 2;
     public long nextBoostTick;
-    public double recentSlideStartSpeed;
-    public double recentSlidePeak;
-    public boolean entryActive;
+    public boolean slideBoosted;
+    public boolean slideDescended;
     public double entryStartSpeed;
     public double slideTargetSpeed;
-    public double entryElapsed;
-    public int peakTicksRemaining;
+    public double slideAge;
     /** Active only for a slide and the jump that follows it. */
     public boolean slideFovActive;
     public boolean slideJumpFovRecovery;
     public int sprintViewUntil = -1;
+    public boolean mantleSprintView;
     public int slideJumpViewTick = -1000;
     public boolean landingContinuation;
     public int slideFovEntry;
-    public boolean slideFovHasRamp;
     public double slideFovSpeedProgress;
     public double previousSlideFovSpeedProgress;
     public float lastSprintFov = Float.NaN;
@@ -52,6 +51,7 @@ public final class SlideState {
     public Phase publishedPhase = Phase.IDLE;
     public boolean publishedCompact;
     public boolean publishedMantleBoost;
+    public byte publishedBoot;
     /** Outgoing intent sequence on the client (not a server state revision). */
     public int sequence;
     /** Independent monotonically increasing revision of server state snapshots. */
@@ -74,6 +74,7 @@ public final class SlideState {
     /** A hop chain is established only by landing and pressing Jump again promptly. */
     public long lastJumpTick = Long.MIN_VALUE / 2;
     public boolean canClearJumpStep;
+    Vec2 stepFace = Vec2.ZERO;
     public double jumpStartY;
     public long lastLandingTick = Long.MIN_VALUE / 2;
     public long lastMomentumLandingTick = Long.MIN_VALUE / 2;
@@ -86,10 +87,30 @@ public final class SlideState {
     public boolean wantsForward, wantsBackward;
     public int lateralInput;
     public int directionKeys;
-    public float previousInputYaw = Float.NaN;
-    public double pendingAirTurn;
+    public final BootMotion boots = new BootMotion();
     public boolean reloadSprintMovement;
-    public Vec2 pendingAirTap = Vec2.ZERO;
+    // Allocated only on the local player.
+    public dev.unikon.axle.physics.PrecisionMovement precision;
+    public boolean advancedMovement;
+    boolean mantleLurchBlocked;
+    final AdvancedMotion pro = new AdvancedMotion();
+    long stunUntil;
+    public boolean fatigueArmed;
+    public long fatigueLanding = -1;
+
+    void inputLaunch(int tick) {
+        if (!mantleLurchBlocked && precision != null)
+            precision.launchFromInput(tick, directionKeys, System.nanoTime());
+    }
+
+    void launchSteering(int tick) {
+        resetSteering();
+        if (!mantleLurchBlocked && precision != null) precision.launch(tick, directionKeys, System.nanoTime());
+    }
+
+    void resetSteering() {
+        if (precision != null) precision.reset(directionKeys, System.nanoTime());
+    }
     public double lastAirFallSpeed;
     public Vec2 wallNormal = Vec2.ZERO;
     public Vec2 previousAirVelocity = Vec2.ZERO;
@@ -98,10 +119,10 @@ public final class SlideState {
     public Vec2 turnApproach = Vec2.ZERO;
     public boolean climbedWallFace;
     public Vec2 soundedWall = Vec2.ZERO;
+    public int lastWallSoundTick = -1000;
     public Vec2 releasedHangWall = Vec2.ZERO;
     public Vec2 departingWall = Vec2.ZERO;
     public final dev.unikon.axle.physics.WallCarry wallCarry = new dev.unikon.axle.physics.WallCarry();
-    public final dev.unikon.axle.physics.WallExit wallExit = new dev.unikon.axle.physics.WallExit();
     public long wallContactTick = -1000;
     public double climbAttachY, climbBaselineY;
     /** Ticks spent climbing during this airborne episode. */
@@ -111,6 +132,8 @@ public final class SlideState {
     public net.minecraft.world.phys.Vec3 mantleTarget = net.minecraft.world.phys.Vec3.ZERO;
     public int mantleTicks;
     public long lastLedgeCueTick = Long.MIN_VALUE / 2;
+    public long lastDashTick = Long.MIN_VALUE / 2, previousDashTick = Long.MIN_VALUE / 2;
+    public long lastGlideTick = Long.MIN_VALUE / 2;
     public long lastMantleBoostTick = Long.MIN_VALUE / 2;
     public long mantleEdgeReleaseUntil = -1;
     public long lastStepOffTick = Long.MIN_VALUE / 2;

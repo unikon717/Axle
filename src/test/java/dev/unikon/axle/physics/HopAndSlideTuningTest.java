@@ -77,76 +77,23 @@ public final class HopAndSlideTuningTest {
         near(SlidePhysics.slideJump(fastSlide, 9.3).vertical(), 9.3, 1e-8,
                 "single slide-jump vertical independent");
 
-        double fastEntry = 10.0;
-        double fastTarget = SlidePhysics.slideTargetSpeed(fastEntry, 1.4);
-        near(SlidePhysics.slideTargetSpeed(sprint, 1.4), slidePeak, 1e-8,
-                "normal sprint entry stays at the user-configured default peak");
-        near(fastTarget, 14.0, 1e-8,
-                "slide target is 1.4 times the actual incoming horizontal speed");
-        for (double entry : new double[]{1, 3, 5, sprint, 8, 10, 20, 40}) {
-            near(SlidePhysics.slideTargetSpeed(entry, 1.4), entry * 1.4, 1e-10,
-                    "same multiplier for every entry speed: " + entry);
-        }
-        check(fastTarget > fastEntry, "fast entry should still accelerate");
-        double fastEntryTime = 0.0;
-        Vec2 fastMotion = SlidePhysics.startSlideEntry(new Vec2(fastEntry, 0.0), fastTarget);
-        double previousGain = Double.POSITIVE_INFINITY;
-        for (int tick = 0; tick < 5; tick++) {
-            var phase = new SlidePhysics.SlideParameters(true, fastEntryTime, 0.24, fastEntry, fastTarget, 3.6, false, 2.0);
-            var step = SlidePhysics.integrateSlide(fastMotion, Vec2.ZERO, sprint,
-                    2.0, 0.75, 1.4, 2.5, 0.05, 6, phase);
-            double gained = step.motion().velocity().length() - fastMotion.length();
-            check(gained >= -1e-8, "fast slide ramp must not steal incoming speed");
-            check(gained <= previousGain + 1e-7, "fast slide acceleration should ease out");
-            if (tick > 0) previousGain = gained;
-            fastMotion = step.motion().velocity();
-            fastEntryTime = step.entryElapsed();
-        }
-        check(fastMotion.length() > fastEntry && fastMotion.length() < fastTarget,
-                "high-speed entry is boosted toward its own cap, reduced by real friction");
-        var cooldownSlide = SlidePhysics.integrateSlide(new Vec2(fastEntry, 0), Vec2.ZERO,
-                sprint, 2.0, 0.75, 1.4, 2.5, 0.05, 6,
-                new SlidePhysics.SlideParameters(false, 0, 0.24, fastEntry, fastTarget, 3.6, true, 2.0));
-        check(cooldownSlide.motion().velocity().length() > slidePeak,
-                "a slide in boost cooldown must still retain faster entry momentum");
-        near(cooldownSlide.motion().velocity().length(), fastEntry * Math.pow(1.0 - 2.0 * 0.05 / 6, 6), 1e-8,
-                "cooldown slide uses brake friction immediately");
-        var overspeed = SlidePhysics.integrateSlide(new Vec2(15, 0), Vec2.ZERO,
-                sprint, 2.0, .75, 1.4, 2.5, .05, 6,
-                new SlidePhysics.SlideParameters(false, 0, .24, 10, fastTarget, 3.6, false, 2.0));
-        check(overspeed.motion().velocity().length() <= fastTarget + 1e-8,
-                "no external ground acceleration exceeds this slide's actual-entry peak");
-
-        double entryElapsed = 0;
-        boolean entering = true;
-        int window = 0;
-        Vec2 velocity = SlidePhysics.startSlideEntry(new Vec2(sprint, 0), slidePeak);
-        double peakReachedAt = -1, highest = 0, speedAtRampEnd = 0;
-        for (int tick = 1; tick <= 40; tick++) {
-            boolean braking = !entering && window == 0;
-            var phase = new SlidePhysics.SlideParameters(entering, entryElapsed, 0.24, sprint, slidePeak, 3.6, braking, 2.0);
-            var result = SlidePhysics.integrateSlide(velocity, Vec2.ZERO, sprint, 2.0, .75,
-                    window > 0 ? 0.1 : 1.4, 2.5, .05, 6, phase);
-            velocity = result.motion().velocity();
-            entryElapsed = result.entryElapsed();
-            highest = Math.max(highest, velocity.length());
-            check(velocity.length() <= slidePeak + 1e-8, "actual slide cannot overrun configured peak");
-            if (window > 0) window--;
-            if (entering && entryElapsed >= 0.24 - 1e-9) {
-                entering = false;
-                peakReachedAt = tick * .05;
-                speedAtRampEnd = velocity.length();
-                window = 10;
+        for(double speed : new double[]{4.2,sprint,8,10,14}) {
+            Vec2 v = new Vec2(0, SlidePhysics.entrySpeed(speed, sprint, 1.6));
+            double peak = v.length();
+            for(int tick=0;tick<120;tick++) {
+                var phase = new SlidePhysics.SlideParameters(true,tick*.05,sprint,.02,.05,.6);
+                Vec2 next = SlidePhysics.integrateSlide(v, Vec2.ZERO,0,0,0,.05,6,phase).velocity();
+                check(next.length()<=v.length() && v.length()<=peak, "flat slide decays from first frame");
+                if(tick==4) {
+                    var takeoff = SlidePhysics.slideTakeoff(next,true,.25,sprint,1.6);
+                    check(takeoff.length()>=next.length(),"qualified jump never loses momentum");
+                    near(SlidePhysics.slideTakeoff(next,false,.25,sprint,1.6).length(),
+                            next.length(),1e-9,"no jump boost on cooldown");
+                }
+                v=next;
             }
-            if (tick == 5) check(velocity.length() > sprint && velocity.length() < slidePeak,
-                    "actual integrator includes drag and remains below ideal cap");
-            if (tick == 15) check(velocity.length() > speedAtRampEnd * .94,
-                    "ten-tick low-friction window retains most of the attained ramp speed");
+            near(v.length(),0,1e-9,"slides come to rest");
         }
-        near(peakReachedAt, .25, 1e-8, "0.24s peak reached within fifth game tick");
-        check(highest > sprint && highest < slidePeak,
-                "configured slide peak is a hard upper bound, not forced against friction");
-        check(velocity.length() < 1e-8, "end of no-input braking stops the slide");
         System.out.println("Hop and slide tuning: " + assertions + " assertions passed.");
     }
 }

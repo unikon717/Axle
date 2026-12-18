@@ -69,27 +69,39 @@ public abstract class PlayerModelMixin {
         ((KneeJoint)(Object)model.leftLeg).axle$knee(0);
         ((KneeJoint)(Object)model.rightPants).axle$knee(0);
         ((KneeJoint)(Object)model.leftPants).axle$knee(0);
-        if (!TraversalAnimationIntent.ownsPose(player)) return;
-        var state = SlideController.state(player);
         float partial=Math.clamp(ageInTicks-player.tickCount,0,1);
-        float weight=TraversalAnimationIntent.slideWeight(player,partial);
-        if(TraversalRig.active(state.phase)||TraversalRig.releasing(player)) {
-            float boost=TraversalAnimationIntent.boostWeight(player,partial);
-            if(TraversalRig.landing(player) && boost>0) applyStride(model,player,partial,boost,false,0);
-            applyWallPose(model,player,TraversalRig.sample(player,state,partial),partial);
-        } else if(weight>0 || state.sliding()) {
-            applyStride(model,player,partial,weight,true,netHeadYaw);
-        } else {
-            float boost=TraversalAnimationIntent.boostWeight(player,partial);
-            if(boost<=0)return;
-            applyStride(model,player,partial,boost,false,0);
+        boolean owns=TraversalAnimationIntent.ownsPose(player);
+        if (owns) {
+            var state = SlideController.state(player);
+            float weight=TraversalAnimationIntent.slideWeight(player,partial);
+            if(TraversalRig.active(state.phase)||TraversalRig.releasing(player)) {
+                float boost=TraversalAnimationIntent.boostWeight(player,partial);
+                if(TraversalRig.landing(player) && boost>0) applyStride(model,player,partial,boost,false,0);
+                applyWallPose(model,player,TraversalRig.sample(player,state,partial),partial);
+            } else if(weight>0 || state.sliding()) {
+                applyStride(model,player,partial,weight,true,netHeadYaw);
+            } else {
+                float boost=TraversalAnimationIntent.boostWeight(player,partial);
+                if(boost>0) applyStride(model,player,partial,boost,false,0);
+            }
+            if (state.boots.pose.visible(player.tickCount) && !TraversalRig.active(state.phase) && !state.sliding()) {
+                dev.unikon.axle.client.BootRig.apply(player,state.boots.pose,partial,model.body,model.head,
+                        model.rightLeg,model.leftLeg,model.rightArm,model.leftArm);
+            }
         }
+        if(!dev.unikon.axle.client.PoseBridge.apply(player,partial,owns,model.body,model.head,
+                model.rightArm,model.leftArm,model.rightLeg,model.leftLeg)) return;
         axle$posedHang=axle$positionedGrip=true;
 
     }
 
     /** Legs follow the slide, while the head stays aligned with the crosshair. */
     private static void applyStride(PlayerModel m,Player p,float partial,float w,boolean slide,float netHeadYaw) {
+        if (!slide && TraversalAnimationIntent.gliding(p)) {
+            dev.unikon.axle.client.BootRig.glide(p,partial,w,TraversalAnimationIntent.flightAngle(p,partial),
+                    m.body,m.head,m.rightLeg,m.leftLeg,m.rightArm,m.leftArm);
+            return;
+        }
         PartPose body=m.body.storePose(),head=m.head.storePose();
         PartPose ra=m.rightArm.storePose(),la=m.leftArm.storePose();
         PartPose rl=m.rightLeg.storePose(),ll=m.leftLeg.storePose();

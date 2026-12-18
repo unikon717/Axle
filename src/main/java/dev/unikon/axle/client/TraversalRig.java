@@ -216,7 +216,7 @@ public final class TraversalRig {
     // Hold the last planted pose for this fraction of a tick instead of showing a running frame.
     private static boolean pendingRelease(Track t, SlideState state) {
         return t.phase==Phase.MANTLING && t.last!=null
-                && (state.remoteExitPose==ExitPose.MANTLE_LAND || state.remoteExitPose==ExitPose.MANTLE_BOOST);
+                && (state.remoteExitPose==ExitPose.MANTLE_LAND || ExitPose.boost(state.remoteExitPose));
     }
     public static float releaseAge(Player p,float partial) {
         Track t=TRACKS.get(p);

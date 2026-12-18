@@ -2,7 +2,6 @@ package dev.unikon.axle.physics;
 
 import dev.unikon.axle.physics.SlidePhysics.Vec2;
 import dev.unikon.axle.physics.SlidePhysics.Step;
-import dev.unikon.axle.physics.SlidePhysics.SlideStep;
 
 /** Standalone numerical regression tests; run main with assertions unnecessary. */
 public final class SlidePhysicsTest {
@@ -18,11 +17,9 @@ public final class SlidePhysicsTest {
         sourceBenchmarks();
         slopes();
         boost();
-        entryAcceleration();
-        entryFrictionMatters();
+        entryImpulseAndGate();
         defaultGroundMovement();
         lowSpeedGroundInput();
-        highPeakSlideWindow();
         slideJumpComposition();
         sliderCurvesAndPreview();
         invalidNumbersRemainVisible();
@@ -253,6 +250,24 @@ public final class SlidePhysicsTest {
 
     private static void slopes() {
         Vec2 start = new Vec2(3.0, 4.0);
+        near(10.113511705685617, SlidePhysics.downhillLimit(6.06), "499 hu/s at default sprint");
+        for (double sprint : new double[]{4.0, 6.06, 10.0}) {
+            double cap = SlidePhysics.downhillLimit(sprint);
+            near(10, SlidePhysics.downhillEdgeAcceleration(cap - 2, sprint, 10, .1), "edge push below limit");
+            near(5, SlidePhysics.downhillEdgeAcceleration(cap - .5, sprint, 10, .1), "split remaining speed over edge ticks");
+            near(0, SlidePhysics.downhillEdgeAcceleration(cap + 1, sprint, 10, .1), "no braking above slope limit");
+            Vec2 descending = start;
+            for (int i = 0; i < 80; i++) {
+                descending = SlidePhysics.slopeSpeed(descending, -0.5, 20.0, cap);
+                require(descending.length() <= cap + 1e-9, "bounded downhill gain");
+            }
+            near(499.0, descending.length() * 299.0 / sprint, "slope uses sprint units");
+            vector(start.normalized(), descending.normalized(), "limit preserves diagonal direction");
+            Vec2 incoming = new Vec2(14.4, 19.2);
+            vector(incoming, SlidePhysics.slopeSpeed(incoming, -2.0, 20.0, cap),
+                    "preserve externally acquired 24 blocks/s");
+            cases++;
+        }
         Vec2 downhill = SlidePhysics.slopeSpeed(start, -0.5, 4.0, 20.0);
         near(29.0, downhill.dot(downhill), "downhill converts potential into kinetic energy");
         vector(start.normalized(), downhill.normalized(), "slope keeps direction");
@@ -307,93 +322,27 @@ public final class SlidePhysicsTest {
         cases++;
     }
 
-    private static void entryAcceleration() {
-        double sprint = 5.61234;
-        double cap = sprint * 1.78;
-        Vec2 forward = new Vec2(1.0, 0.0);
-        Vec2 velocity = new Vec2(sprint, 0.0);
-        double elapsed = 0.0;
-        velocity = SlidePhysics.startSlideEntry(velocity, cap);
-        near(cap * 0.65, velocity.length(), "entry immediately reaches 65 percent of peak");
-        near(cap * 0.8, SlidePhysics.startSlideEntry(new Vec2(cap * 0.8, 0), cap).length(),
-                "faster entry retains incoming speed");
-        near(-1.0, SlidePhysics.resumeSlideElapsed(cap * .6, sprint, cap, .24, 2), "below entry band brakes");
-        near(.24, SlidePhysics.resumeSlideElapsed(cap, sprint, cap, .24, 2), "peak speed enters the high-speed window");
-        double halfway = cap * (.65 + .35 * .75);
-        near(.145, SlidePhysics.resumeSlideElapsed(halfway, sprint, cap, .24, 2), "middle speed resumes mid-ramp");
-        double firstGain = 0.0;
-        double lastGain = 0.0;
-        for (int tick = 1; tick <= 5; tick++) {
-            double old = velocity.length();
-            SlideStep step = SlidePhysics.integrateSlide(velocity, forward,
-                    4.31718, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                    new SlidePhysics.SlideParameters(true, elapsed, 0.24, sprint, cap, 2.0, false, 2.0));
-            velocity = step.motion().velocity();
-            elapsed = step.entryElapsed();
-            double expected = cap * (0.65 + 0.35 * SlidePhysics.slideRampProgress(tick * 0.05, 0.24, 2.0));
-            require(velocity.length() <= expected + EPSILON,
-                    "friction must subtract from the ideal ease-out curve at tick " + tick);
-            require(velocity.length() >= old - EPSILON,
-                    "boost phase accelerates or plateaus, never reverses speed");
-            require(velocity.length() <= cap + EPSILON, "1.78x cap never overshoots");
-            if (tick == 2) firstGain = velocity.length() - old;
-            if (tick == 5) lastGain = velocity.length() - old;
-            cases++;
-        }
-        near(0.24, elapsed, "ramp ends at 0.24 seconds, not 0.2 or 0.25");
-        require(velocity.length() > sprint && velocity.length() < cap,
-                "ramp is limited by peak target but drag remains physically effective");
-        require(firstGain > lastGain * 5.0, "ease-out acceleration must be fastest at the start");
-        cases++;
-
-        SlideStep inherited = SlidePhysics.integrateSlide(new Vec2(20.0, 0.0), forward,
-                4.31718, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                new SlidePhysics.SlideParameters(false, 0.24, 0.24, 20.0, 20.0 * 1.78, 2.0, false, 2.0));
-        require(inherited.motion().velocity().length() > cap + 5.0,
-                "high-speed entry is not capped to the ordinary sprint-derived peak");
-        require(inherited.motion().velocity().length() <= 20.0,
-                "without a fresh ramp friction must not create higher speed");
-        cases++;
-
-        Vec2 customEntry = SlidePhysics.startSlideEntry(new Vec2(8.0, 0.0), 14.24);
-        SlideStep custom = SlidePhysics.integrateSlide(customEntry, forward,
-                4.31718, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                new SlidePhysics.SlideParameters(true, 0.0, 0.24, 8.0, 14.24, 2.0, false, 2.0));
-        near(customEntry.length(), custom.motion().velocity().length(),
-                "first tick carries the impulse before applying the rest of the ramp");
-        cases++;
-
-        SlideStep interrupted = SlidePhysics.integrateSlide(new Vec2(0.0, 0.0), Vec2.ZERO,
-                0.0, 0.0, 0.75, 0.55, 2.5, 0.05, 6,
-                new SlidePhysics.SlideParameters(true, 0.10, 0.24, sprint, cap, 2.0, false, 2.0));
-        near(0.0, interrupted.motion().velocity().length(),
-                "collision at zero velocity does not spontaneously regrant slide momentum");
-        cases++;
-    }
-
-    private static void entryFrictionMatters() {
-        double sprint = 5.61234;
-        double[] results = new double[3];
-        double[] coefficients = {0.1, 1.4, 5.0};
-        for (int k = 0; k < coefficients.length; k++) {
-            Vec2 velocity = new Vec2(sprint, 0.0);
-            double elapsed = 0.0;
-            for (int tick = 0; tick < 5; tick++) {
-                SlideStep step = SlidePhysics.integrateSlide(velocity, Vec2.ZERO, 0.0,
-                        0.0, 0.75, coefficients[k], 2.5, 0.05, 6,
-                        new SlidePhysics.SlideParameters(true, elapsed, 0.24,
-                                sprint, sprint * 1.4, 3.6, false, 2.0));
-                velocity = step.motion().velocity();
-                elapsed = step.entryElapsed();
-            }
-            results[k] = velocity.length();
-        }
-        require(results[0] > results[1] && results[1] > results[2],
-                "entry friction must reduce actual attained speed: "
-                        + results[0] + " > " + results[1] + " > " + results[2]);
-        require(results[0] <= sprint * 1.4 + EPSILON,
-                "entry hard cap remains incoming horizontal speed times multiplier");
-        cases += coefficients.length;
+    private static void entryImpulseAndGate() {
+        double sprint = 6.06, unit = sprint / 299;
+        near(460 * unit, SlidePhysics.entrySpeed(sprint, sprint, 1.6), "sprint entry cap");
+        near(373.5 * unit, SlidePhysics.entrySpeed(201 * unit, sprint, 1.6), "low entry adds impulse");
+        near(14, SlidePhysics.entrySpeed(14, sprint, 1.6), "keep inherited speed");
+        near(sprint, SlidePhysics.entrySpeed(sprint, sprint, 1), "disabled boost");
+        near(0, SlidePhysics.entrySpeed(0, sprint, 1.6), "rest");
+        double gate = sprint * (350.0 / 299);
+        require(!SlidePhysics.jumpReady(true, gate, .23999, sprint), "strict speed gate");
+        require(SlidePhysics.jumpReady(true, gate-.00001, .1, sprint), "speed unlock");
+        require(SlidePhysics.jumpReady(true, 14, .24, sprint), "time unlock also downhill");
+        require(!SlidePhysics.jumpReady(false, 4, .8, sprint), "cooldown");
+        Vec2 dive = new Vec2(8, 9);
+        vector(dive, SlidePhysics.slideTakeoff(dive, true, .3, sprint, 1.6), "downhill overspeed retained");
+        Vec2 fast = new Vec2(5, 6);
+        vector(fast, SlidePhysics.slideTakeoff(fast,true,.2,sprint,1.6),"early jump retains momentum only");
+        vector(fast, SlidePhysics.slideTakeoff(fast,false,.3,sprint,1.6),"no cooldown double dip");
+        Vec2 result = SlidePhysics.slideTakeoff(fast,true,.25,sprint,1.6);
+        near(475*unit,result.length(),"bounded takeoff");
+        vector(fast.normalized(),result.normalized(),"direction preserved");
+        cases += 14;
     }
 
     private static void invalidNumbersRemainVisible() {
@@ -449,117 +398,42 @@ public final class SlidePhysicsTest {
         cases++;
     }
 
-    private static void highPeakSlideWindow() {
-        double sprint = 5.61234;
-        double cap = sprint * 1.78;
-        Vec2 forward = new Vec2(1.0, 0.0);
-        Vec2 velocity = SlidePhysics.startSlideEntry(new Vec2(sprint, 0.0), cap);
-        double elapsed = 0.0;
-        double distance = 0.0;
-        int ticks = 0;
-        while (elapsed < 0.24 - 1.0e-9) {
-            SlideStep step = SlidePhysics.integrateSlide(velocity, forward,
-                    4.31718, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                    new SlidePhysics.SlideParameters(true, elapsed, 0.24, sprint, cap, 2.0, false, 2.0));
-            elapsed = step.entryElapsed();
-            velocity = step.motion().velocity();
-            distance += step.motion().displacement().length();
-            ticks++;
-        }
-        require(ticks == 5, "0.24-second ramp needs five Minecraft ticks");
-        require(velocity.length() > sprint && velocity.length() < cap,
-                "boost phase now retains real entry friction rather than forcing the ideal peak");
-        cases++;
-
-        double speedAfterRamp = velocity.length();
-        for (int tick = 0; tick < 10; tick++) {
-            SlideStep step = SlidePhysics.integrateSlide(velocity, Vec2.ZERO,
-                    4.31718, 2.0, 0.75, 0.10, 2.5, 0.05, 6,
-                    new SlidePhysics.SlideParameters(false, elapsed, 0.24, sprint, cap, 2.0, false, 2.0));
-            require(step.motion().velocity().length() < velocity.length(),
-                    "peak window friction does not invent speed");
-            velocity = step.motion().velocity();
-            distance += step.motion().displacement().length();
-        }
-        require(velocity.length() > speedAfterRamp * 0.95,
-                "0.5-second low-drag window retains over 95 percent of peak speed");
-        cases++;
-
-        for (int tick = 0; tick < 40; tick++) {
-            double previous = velocity.length();
-            SlideStep step = SlidePhysics.integrateSlide(velocity, Vec2.ZERO,
-                    0.0, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                    new SlidePhysics.SlideParameters(false, elapsed, 0.24, sprint, cap, 2.0, true, 2.0));
-            velocity = step.motion().velocity();
-            distance += step.motion().displacement().length();
-            require(velocity.length() <= previous + EPSILON,
-                    "independent brake friction never adds speed");
+    private static void sliderCurvesAndPreview() {
+        var p = new SlideCurvePreview.Parameters(6.06, 1.6, .02, .05, .6, 1.5);
+        double unit = p.sprint()/299;
+        double last = SlideCurvePreview.speedAt(0,p);
+        near(460*unit,last,"chart starts at impulse");
+        for (int tick = 1; tick <= 80; tick++) {
+            double time = tick * .05, v = SlideCurvePreview.speedAt(time,p);
+            require(v <= last, "no flat acceleration after impulse");
+            if (tick <= 4) require(!SlideCurvePreview.ready(time,v,p), "early");
+            if (tick == 5) require(SlideCurvePreview.ready(time,v,p), "full sprint gate");
+            if (tick == 80) near(0,v,"slide ends");
+            last=v;
             cases++;
         }
-        // No duration countdown: braking ends once friction crosses stopSpeed.
-        near(0.0, velocity.length(), "no-input crouch slide eases exactly to zero");
-        System.out.println("slide distance from test=" + distance);
-        require(distance > 10.0 && distance < 35.0, "complete slide distance remains controllable");
-        System.out.printf("Friction slide: %.4f blocks, peak %.4f blocks/s%n", distance, cap);
-        cases++;
-
-        SlideStep steering = SlidePhysics.integrateSlide(new Vec2(cap * .9, 0.0),
-                new Vec2(0.0, 1.0), 4.31718, 2.0, 0.75, 0.55, 2.5, 0.05, 6,
-                new SlidePhysics.SlideParameters(false, 0.24, 0.24, sprint, cap, 2.0, false, 2.0));
-        require(steering.motion().velocity().length() > cap * 0.8,
-                "direction input must not trigger independent braking");
-        require(steering.motion().velocity().z() > 0.0,
-                "direction input still steers while holding crouch");
-        cases++;
-    }
-
-    private static void sliderCurvesAndPreview() {
-        double sprint = 5.61234;
-        double cap = sprint * 1.78;
-        var settings = new SlideCurvePreview.Parameters(sprint, 1.78, 0.24,
-                2.0, 0.5, 0.1, 2.0, 1.5);
-        near(sprint, SlideCurvePreview.speedAt(0, settings), "preview begins at sprint speed");
-        require(SlideCurvePreview.speedAt(0.24, settings) > sprint
-                        && SlideCurvePreview.speedAt(0.24, settings) < cap,
-                "preview includes entry drag and cannot pretend to hit the ideal ceiling");
-        near(0.0, SlideCurvePreview.speedAt(settings.totalDuration(), settings), "preview finishes at zero");
-        require(SlideCurvePreview.phaseAt(0.20, settings) == SlideCurvePreview.Phase.RAMP,
-                "ramp is red");
-        require(SlideCurvePreview.phaseAt(0.35, settings) == SlideCurvePreview.Phase.JUMP_WINDOW,
-                "blue denotes jump window");
-        require(SlideCurvePreview.phaseAt(0.75, settings) == SlideCurvePreview.Phase.BRAKE,
-                "deceleration is red");
-        cases += 6;
-
-        double linear = SlidePhysics.easeOut(.25, 1.0);
-        double quadratic = SlidePhysics.easeOut(.25, 2.0);
-        double fast = SlidePhysics.easeOut(.25, 4.0);
-        require(linear < quadratic && quadratic < fast,
-                "higher ramp exponent moves more acceleration to the start");
-        near(.25, SlidePhysics.easeOut(.25, 1.0), "exponent 1 is linear acceleration");
-        cases += 2;
-
-        Vec2 start = new Vec2(sprint, 0);
-        Vec2 direction = new Vec2(1, 0);
-        var slower = SlidePhysics.integrateSlide(start, direction, sprint,
-                2.0, .75, .55, 2.5, .05, 6,
-                new SlidePhysics.SlideParameters(true, .05, .24, sprint, cap, 1.0, false, 2.0));
-        var quicker = SlidePhysics.integrateSlide(start, direction, sprint,
-                2.0, .75, .55, 2.5, .05, 6,
-                new SlidePhysics.SlideParameters(true, .05, .24, sprint, cap, 4.0, false, 2.0));
-        require(quicker.motion().velocity().length() > slower.motion().velocity().length(),
-                "ramp exponent slider changes integrated movement, not only preview");
-        cases++;
-
-        var earlyBrake = SlidePhysics.integrateSlide(new Vec2(cap, 0), Vec2.ZERO, 0,
-                0, .75, .55, 2.5, .05, 6,
-                new SlidePhysics.SlideParameters(false, .24, .24, sprint, cap, 2.0, true, 4.0));
-        var lateBrake = SlidePhysics.integrateSlide(new Vec2(cap, 0), Vec2.ZERO, 0,
-                0, .75, .55, 2.5, .05, 6,
-                new SlidePhysics.SlideParameters(false, .24, .24, sprint, cap, 2.0, true, 1.0));
-        require(earlyBrake.motion().velocity().length() < lateBrake.motion().velocity().length(),
-                "independent brake friction slider changes actual braking rate");
-        cases++;
+        double slow = SlidePhysics.entrySpeed(201*unit,p.sprint(),1.6);
+        var phase = new SlidePhysics.SlideParameters(true,0,p.sprint(),.02,.05,.6);
+        require(SlidePhysics.coastSpeed(slow,0,.10,phase)>350*unit, "slow start gate before .11");
+        require(SlidePhysics.coastSpeed(slow,0,.12,phase)<350*unit, "slow start gate after .11");
+        double weak = SlideCurvePreview.speedAt(.15,new SlideCurvePreview.Parameters(6.06,1.6,.01,.05,.6,1.5));
+        require(weak > SlideCurvePreview.speedAt(.15,p), "entry drag is live");
+        require(!SlideCurvePreview.ready(.3,5,new SlideCurvePreview.Parameters(6.06,1,.02,.05,.6,1.5)),
+                "disable boost disables chart window");
+        for (double m : new double[]{1,1.1,1.6,2.5}) {
+            for (double speed=0; speed<25; speed+=.05) {
+                double boosted = SlidePhysics.entrySpeed(speed,p.sprint(),m);
+                require(boosted >= speed && boosted <= Math.max(speed, p.sprint()*m)+1e-8, "entry budget");
+                Vec2 v = new Vec2(0,boosted);
+                for (int tick=0; tick<10; tick++) {
+                    var pars = new SlidePhysics.SlideParameters(true,tick*.05,p.sprint(),.02,.05,.6);
+                    Vec2 next = SlidePhysics.integrateSlide(v,new Vec2(1,0),6.06,3,.75,.05,6,pars).velocity();
+                    require(next.length()<=v.length()+1e-8, "turn input cannot pump speed");
+                    v = next;
+                    cases++;
+                }
+            }
+        }
     }
 
     private static void slideJumpComposition() {

@@ -165,58 +165,41 @@ public final class ApexTraversalPhysicsTest {
         check(wallrun.z() > 0, "wallrun moves tangentially");
         check(ApexTraversalPhysics.climbY(1, -5, 4, 4.8, 2.6) > 0, "W climbs");
         check(ApexTraversalPhysics.climbY(-1, 2, 4, 4.8, 2.6) < 0, "S descends");
-        var boost = ApexTraversalPhysics.mantleBoost(new Vec2(0, 2), 6.0, SlideConfig.MANTLE_BOOST_RISE, SlideConfig.GRAVITY);
-        equal(6.0*Math.cos(Math.toRadians(17))+4.1,boost.horizontal().length(),1e-9,"single launch impulse");
-        equal(0.0, boost.horizontal().x(), 1e-9, "launch follows the selected direction");
-        for (double speed : new double[]{4,9.1,15}) for (int i=0;i<16;i++) {
+        for (double speed : new double[]{4,7.88,9.1,15}) for (int i=0;i<16;i++) {
             var dir = new Vec2(Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8));
-            var flight = ApexTraversalPhysics.mantleBoost(dir,speed,SlideConfig.MANTLE_BOOST_RISE,SlideConfig.GRAVITY);
-            double y=0,peak=0,vy=flight.vertical();
-            int age=0;
-            Vec2 v=flight.horizontal(),distance=Vec2.ZERO;
-            equal(boost.vertical(),vy,1e-9,"vertical is independent of slider");
-            do {
-                var step=SlidePhysics.coastInAir(v,.05);
-                distance=distance.plus(step.displacement());
-                v=step.velocity();
-                y += (vy-SlideConfig.GRAVITY*.025)*.05;
-                vy -= SlideConfig.GRAVITY*.05;
-                peak=Math.max(y,peak);
-                age++;
-            } while(y>0 && age<24);
-            equal(9,age,0,"level landing tick");
-            equal(.75,peak,.005,"sampled height above top");
-            equal(distance.length(),distance.dot(dir),1e-8,"no side drift");
-            if (speed==9.1) equal(5.39,distance.length(),.02,"level horizontal distance");
+            for (boolean glide : new boolean[]{true,false}) {
+                double sprint=SlideConfig.DEFAULT_SPRINT, g=SlideConfig.AIR_GRAVITY;
+                var flight = ApexTraversalPhysics.mantleTakeoff(dir,glide,sprint,speed);
+                double y=0,peak=0,vy=flight.vertical(),time=0;
+                int age=0;
+                Vec2 v=flight.horizontal(),distance=Vec2.ZERO;
+                do {
+                    double next=y+(vy-g*.025)*.05;
+                    double dt=next>0 ? .05 : ApexTraversalPhysics.landingTime(-vy,g,y);
+                    distance=distance.plus(SlidePhysics.coastInAir(v,dt).displacement());
+                    time+=dt;
+                    y=next;
+                    vy-=g*.05;
+                    peak=Math.max(y,peak);
+                    age++;
+                } while(y>0 && age<24);
+                equal(glide?.59184:.71429,time,.0001,"flight time");
+                equal(glide?.85816:1.25,peak,.006,"height above lip");
+                equal(distance.length(),distance.dot(dir),1e-8,"no side drift");
+                if (speed>=9.1) equal(glide?6.13216:6.25374,distance.length(),.001,"level range");
+                var strafe=PrecisionMovement.strafe(v,8,(float)Math.toDegrees(Math.atan2(-dir.x(),dir.z())),6.06);
+                check(strafe.plus(v.scale(-1)).length()>.01 && strafe.plus(v.scale(-1)).length()<.51,"bounded strafe");
+            }
         }
-        Vec2 impulse = ApexTraversalPhysics.mantleBoost(new Vec2(0,1),9.1,SlideConfig.MANTLE_BOOST_RISE,SlideConfig.GRAVITY).horizontal();
-        Vec2 legacy = new Vec2(0,9.1*Math.cos(Math.toRadians(17)));
-        double oldDistance=0, newDistance=0;
-        for (int tick = 0; tick < 4; tick++) {
-            var oldStep=SlidePhysics.applyHorizontalAcceleration(SlidePhysics.coastInAir(legacy,.05),new Vec2(0,40),.05);
-            var newStep=SlidePhysics.coastInAir(impulse,.05);
-            check(newStep.velocity().z()<impulse.z(),"no secondary propulsion");
-            if(tick==0) check(newStep.displacement().z()>oldStep.displacement().z(),"immediate response");
-            oldDistance+=oldStep.displacement().z();
-            newDistance+=newStep.displacement().z();
-            legacy=oldStep.velocity();
-            impulse=newStep.velocity();
-        }
-        equal(oldDistance,newDistance,.01,"200ms horizontal distance in free flight");
-        System.out.printf("Boost free flight 0.2s: %.4f -> %.4f blocks%n",oldDistance,newDistance);
-        var edge = SlidePhysics.finishEdgeSlideEntry(new Vec2(0, 7.5), 7, 9.8, .10, .25, 2);
-        equal(7.5 + 2.8 * .75 * .75, edge.length(), 1e-9, "edge uses only remaining entry boost");
-        equal(9.8, SlidePhysics.finishEdgeSlideEntry(new Vec2(0, 9.2), 7, 9.8, .10, .25, 2).length(),
-                1e-9, "edge uses the normal slide cap");
-        equal(0.0, SlidePhysics.finishEdgeSlideEntry(Vec2.ZERO, 7, 9.8, 0, .25, 2).length(),
-                1e-9, "an edge does not create motion after a collision");
+        equal(0, SlidePhysics.entrySpeed(0,6.06,1.6),1e-9,"no edge impulse from rest");
+        equal(12, SlidePhysics.entrySpeed(12,6.06,1.6),1e-9,"no second impulse on fast edge exit");
         Vec2 edgePush = new Vec2(0, ApexTraversalPhysics.EDGE_SLIDE_HORIZONTAL_ACCELERATION);
         Vec2 edgeVelocity = new Vec2(0, 9.5);
         for (int tick = 0; tick < ApexTraversalPhysics.EDGE_SLIDE_ACCELERATION_TICKS; tick++) {
             edgeVelocity = SlidePhysics.applyHorizontalAcceleration(
                     SlidePhysics.coastInAir(edgeVelocity, .05), edgePush, .05).velocity();
         }
-        equal(9.5 * .985 * .985 + .5 * (.985 + 1), edgeVelocity.z(), 1e-9,
+        equal(10.5, edgeVelocity.z(), 1e-9,
                 "edge slide gives two horizontal speed gains of 0.5 blocks/s");
         System.out.println("Apex traversal: " + checks + " physical checks passed");
     }

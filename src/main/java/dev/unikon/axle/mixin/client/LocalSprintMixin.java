@@ -3,7 +3,6 @@ package dev.unikon.axle.mixin.client;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import dev.unikon.axle.client.OmniSprintSettings;
 import dev.unikon.axle.config.VisualConfig;
 import dev.unikon.axle.client.TaczSprintGate;
 import dev.unikon.axle.compat.TaczReloadState;
@@ -28,7 +27,7 @@ public abstract class LocalSprintMixin {
 
     @ModifyReturnValue(method = "hasEnoughImpulseToStartSprinting()Z", at = @At("RETURN"))
     private boolean axle$sprintThreshold(boolean forward) {
-        if (forward || !OmniSprintSettings.enabled()) return forward;
+        if (forward || !VisualConfig.omniSprintEnabled()) return forward;
         var player = (LocalPlayer) (Object) this;
         return !player.isUnderWater() && Math.max(Math.abs(player.input.forwardImpulse),
                 Math.abs(player.input.leftImpulse)) >= 0.8F;

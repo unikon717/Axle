@@ -1,4 +1,6 @@
-# Omni sprint uses the existing omni.properties file and /omni command.
 autoSprint = true
+omniSprint = true
+# Enables jump fatigue, Superglide and wheel movement. Slide boost cooldown is 2s when on, 1s when off.
+advancedMovement = false
 cameraTilt = true
 slideFovExtra = 0.06

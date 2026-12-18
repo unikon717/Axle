@@ -1,7 +1,7 @@
 package dev.unikon.axle.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-import dev.unikon.axle.client.OmniSprintSettings;
+import dev.unikon.axle.config.VisualConfig;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,7 +12,7 @@ public abstract class VanillaSprintJumpMixin {
     @ModifyExpressionValue(method = "jumpFromGround()V", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/LivingEntity;getYRot()F"))
     private float axle$directionalSprintJump(float yaw) {
-        if (!((Object) this instanceof LocalPlayer player) || !OmniSprintSettings.enabled()) return yaw;
+        if (!((Object) this instanceof LocalPlayer player) || !VisualConfig.omniSprintEnabled()) return yaw;
         double left = player.input.leftImpulse;
         double forward = player.input.forwardImpulse;
         if (Math.abs(left) + Math.abs(forward) < 0.00001) return yaw;

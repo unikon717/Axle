@@ -38,6 +38,7 @@ final class WallScan {
         double score = 0.7;
         double distance = SlideConfig.WALL_ATTACH_RANGE;
 
+        // Side input and a held jump must never bypass obstacle-height checks.
         double probeBottom = feetBox.minY + MIN_WALL_ABOVE_FEET;
         // During a jump or a shallow step off the ground, compare against the
         // launch surface as well. A full block next to a dirt path is 17/16 high.
@@ -69,6 +70,8 @@ final class WallScan {
             double approach = Math.max(s.wishDirection.dot(towardWall),
                     Math.max(incoming.dot(towardWall), s.previousAirVelocity.dot(towardWall)) * 0.2);
             // A delayed look only helps an explicit jump. Never auto-climb a glancing pass.
+            if (s.lateralInput!=0 && normal.equals(s.wallImpact.face(player.tickCount)))
+                approach = Math.max(approach,.15);
             if (requireApproach && approach < 0.12 && (s.jumpQueuedUntil < player.tickCount
                     || incoming.dot(normal) > .01 || !normal.equals(s.wallImpact.face(player.tickCount)))) continue;
             int bit = 1 << i;

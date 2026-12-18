@@ -32,30 +32,24 @@ public final class AirMomentumSafetyTest {
         check(SlidePhysics.airSteerAngle(left, 10) == 0 && SlidePhysics.airSteerAngle(left, 0) == 0
                 && SlidePhysics.airSteerAngle(0, -10) == 0 && SlidePhysics.airSteerAngle(left | right, -10) == 0,
                 "only a matching single held key steers");
-        int forward = SlidePhysics.directionMask(true, false, false, false);
-        Vec2 tap = SlidePhysics.airTapImpulse(0, right, 0.0);
-        check(Math.abs(tap.x() + 0.28) < EPSILON && tap.z() == 0.0, "fresh right tap gives one side impulse");
-        check(SlidePhysics.airTapImpulse(right, right, 0.0).equals(Vec2.ZERO), "holding right gives no new impulse");
-        check(SlidePhysics.airTapImpulse(right, 0, 0.0).equals(Vec2.ZERO), "releasing gives no impulse");
-        check(SlidePhysics.airTapImpulse(0, right, 0.0).equals(tap), "repressing right gives another impulse");
-        check(SlidePhysics.airTapImpulse(forward, forward | right, 0.0).equals(tap),
-                "a new right tap must not repeat the held forward input");
+        Vec2 diagonal = AirControl.steer(launch, 1 | right, 0, DT, 6.06);
+        Vec2 sideways = AirControl.steer(launch, right, 0, DT, 6.06);
+        check(sideways.x() < diagonal.x() && diagonal.x() < 0, "combined keys steer diagonally");
+        check(AirControl.steer(launch, left | right, 0, DT, 6.06).equals(launch), "opposing keys cancel");
     }
 
-    private static void runPassiveAirDrag() {
+    private static void runPassiveFlight() {
         Vec2 initial = new Vec2(8.0, -6.0);
         Vec2 velocity = initial;
         for (int tick = 0; tick < 20; tick++) {
             var step = SlidePhysics.coastInAir(velocity, DT);
-            check(step.displacement().length() > step.velocity().length() * DT
-                            && step.displacement().length() < velocity.length() * DT,
-                    "air displacement should reflect speed throughout the tick");
+            check(step.displacement().equals(initial.scale(DT)), "uncommanded airborne displacement");
             velocity = step.velocity();
         }
-        check(Math.abs(velocity.length() / initial.length() - Math.pow(.985, 20)) < EPSILON,
-                "one second of passive drag should retain about 74 percent of speed");
+        check(Math.abs(velocity.length() / initial.length() - 1.0) < EPSILON,
+                "passive flight must not bleed horizontal speed");
         check(Math.abs(velocity.x() * initial.z() - velocity.z() * initial.x()) < EPSILON,
-                "air drag must preserve horizontal direction");
+                "passive flight must preserve horizontal direction");
     }
 
     private static Vec2 airTick(Vec2 initial, Vec2 desired, double budget) {
@@ -123,7 +117,7 @@ public final class AirMomentumSafetyTest {
     }
 
     public static void main(String[] args) {
-        runPassiveAirDrag();
+        runPassiveFlight();
         runAirTaps();
         runOrdinaryJump();
         runInheritedSlideMomentum();

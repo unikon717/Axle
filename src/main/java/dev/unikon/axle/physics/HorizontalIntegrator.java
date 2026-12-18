@@ -43,25 +43,26 @@ final class HorizontalIntegrator {
         z += direction.z() * added;
     }
 
-    void addAlongMotion(double amount, Vec2 fallbackDirection) {
-        double length = speed();
-        if (length > 1.0e-9) {
-            x += x / length * amount;
-            z += z / length * amount;
-        } else {
-            Vec2 direction = fallbackDirection.normalized();
-            x += direction.x() * amount;
-            z += direction.z() * amount;
+    /** Ground traction in blocks/s. Brake by an amount per second, then spend
+     * acceleration along the wish axis. Only an aligned input offsets friction.
+     * External speed survives the step but can never be replenished by steering. */
+    void ground(Vec2 wish, double target, double acceleration, double friction, double stopSpeed, double dt) {
+        double prior = speed();
+        double removed = Math.min(prior, Math.max(stopSpeed * 1.2, prior * .20) * friction * dt);
+        if (removed > 0) {
+            double scale = (prior - removed) / prior;
+            x *= scale;
+            z *= scale;
         }
-    }
-
-    void preserveMinimumSpeed(double minimum) {
-        double current = speed();
-        if (minimum > 0.0 && current > 0.0 && current < minimum) {
-            double factor = minimum / current;
-            x *= factor;
-            z *= factor;
-        }
+        if (target <= 0 || wish.equals(Vec2.ZERO)) return;
+        double along = x * wish.x() + z * wish.z();
+        if (along >= target) return;
+        // Quick initial drive, then ease through running speed into sprint.
+        double drive = prior < .47 * target ? .77 : prior < .70 * target ? .15 : .13;
+        double amount = Math.min(target - along, removed + acceleration * target * drive * dt);
+        x += amount * wish.x();
+        z += amount * wish.z();
+        cap(Math.max(target,prior-removed));
     }
 
     void cap(double limit) {

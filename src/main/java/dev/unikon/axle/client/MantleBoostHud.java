@@ -28,6 +28,8 @@ public final class MantleBoostHud {
         var player = mc.player;
         if (player == null || mc.getCameraEntity() != player || mc.screen != null || mc.options.hideGui) return;
         var state = SlideController.state(player);
+        if (!player.isSpectator() && player.isAlive() && SlideConfig.ENABLED.get())
+            BootCooldownHud.draw(graphics, state.boots);
         if (state.phase != SlideState.Phase.MANTLING || state.mantleFromHang || !SlideConfig.boostEnabled()) return;
 
         if (!mc.options.getCameraType().isFirstPerson()) return;

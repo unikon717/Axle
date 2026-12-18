@@ -155,3 +155,9 @@ tasks.named('check') { dependsOn 'ledgeProbeTest' }
 tasks.named('test') {
     if (GradleVersion.current() >= GradleVersion.version('9.0')) delegate.failOnNoDiscoveredTests.set(false)
 }
+tasks.register('movementContinuityTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.unikon.axle.physics.MovementContinuityTest'
+}
+tasks.named('check') { dependsOn 'movementContinuityTest' }

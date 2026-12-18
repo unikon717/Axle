@@ -1,4 +1,20 @@
 {
+  "dash": {
+    "subtitle": "subtitles.axle.dash",
+    "sounds": [{"name": "minecraft:entity.wind_charge.wind_burst", "type": "event"}]
+  },
+  "double_jump": {
+    "subtitle": "subtitles.axle.double_jump",
+    "sounds": [{"name": "minecraft:entity.breeze.jump", "type": "event"}]
+  },
+  "wall_launch": {
+    "subtitle": "subtitles.axle.wall_launch",
+    "sounds": [{"name": "minecraft:entity.wind_charge.throw", "type": "event"}]
+  },
+  "superglide": {
+    "subtitle": "subtitles.axle.superglide",
+    "sounds": [{"name": "minecraft:entity.breeze.shoot", "type": "event"}]
+  },
   "slide_glide": {
     "sounds": ["axle:slide_glide_1", "axle:slide_glide_2"]
   },

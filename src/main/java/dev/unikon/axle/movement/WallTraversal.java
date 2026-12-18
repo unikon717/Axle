@@ -4,7 +4,6 @@ import dev.unikon.axle.config.SlideConfig;
 import dev.unikon.axle.physics.ApexTraversalPhysics;
 import dev.unikon.axle.physics.ApexTraversalPhysics.WallZone;
 import dev.unikon.axle.physics.SlidePhysics.Vec2;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
@@ -47,13 +46,35 @@ public final class WallTraversal {
             return Result.MOVED;
         }
         if (s.phase == SlideState.Phase.MANTLING) {
-            mantleTick(player);
+            // Back out of the grab before the pull commits. The last three
+            // ticks remain available for backward launch direction input.
+            if (s.mantleTicks < boostWindowStart() && s.wantsBackward) {
+                s.precision.clearGlide();
+                s.pro.regrabUntil=player.tickCount+5;
+                player.setDeltaMovement(Vec3.ZERO);
+                detach(player);
+                return Result.KICKED; // refresh the pre-mantle velocity before air integration
+            }
+            if (s.mantleTicks < boostWindowStart() && s.lateralInput!=0
+                    && !s.wantsForward && hasSupportingWall(player,s.wallNormal)) {
+                // Publish an airborne release before reacquiring the actual wall.
+                s.pro.regrabUntil=player.tickCount+3;
+                s.precision.clearGlide();
+                detach(player);
+                s.nextWallAttachTick=player.tickCount+1;
+                player.setDeltaMovement(Vec3.ZERO);
+                return Result.KICKED;
+            } else mantleTick(player);
             return Result.MOVED;
         }
         if (s.phase == SlideState.Phase.CLIMBING) {
+            if (!hasSupportingWall(player,s.wallNormal)) {
+                detach(player);
+                return Result.FREE;
+            }
             double yaw = Math.toRadians(player.getYRot());
             Vec2 look = new Vec2(-Math.sin(yaw), Math.cos(yaw));
-            if (!player.onGround() && (s.wantsSneak || s.wantsBackward || look.dot(s.wallNormal) > -.7)) {
+            if (!player.onGround() && (s.wantsSneak || s.wantsBackward || look.dot(s.wallNormal) > (s.lateralInput!=0 ? -.33 : -.7))) {
                 if (s.wantsSneak || s.wantsBackward) s.releasedHangWall = s.wallNormal;
                 else if (player.tickCount - s.wallContactTick < ApexTraversalPhysics.CONTACT_TICKS
                         && hasSupportingWall(player, s.wallNormal)) {
@@ -86,18 +107,19 @@ public final class WallTraversal {
             s.slideFovActive = false;
             s.lastLedgeCueTick = player.tickCount;
             player.setSprinting(false);
+            MovementSounds.contact(player, s, s.wallNormal);
             if (consumeContactJump(player, s)) return Result.KICKED;
             player.setDeltaMovement(Vec3.ZERO);
             player.fallDistance = 0.0F;
-            playAttachSound(player, s, s.wallNormal);
             return Result.MOVED;
         }
         if (!player.onGround() && !s.wantsSneak && !s.wantsBackward && s.climbTicksUsed < climbTickLimit()
                 && player.tickCount >= s.nextWallAttachTick
                 && player.tickCount - s.lastGroundTick >= 1) {
             if (scan == null) scan = new WallScan(player, s);
-            Vec2 wall = scan.find(true, false);
-            if (wall != null && !wall.equals(s.releasedHangWall) && !wall.equals(s.departingWall)) {
+            Vec2 wall = scan.find(s.pro.regrabUntil<player.tickCount || s.lateralInput==0,false);
+            if (wall != null && !wall.equals(s.releasedHangWall) && !wall.equals(s.departingWall)
+                    && !s.boots.leavingLaunchWall(wall, player)) {
                 s.wallNormal = wall;
                 s.wallContactTick = player.tickCount;
                 Vec3 motion = player.getDeltaMovement();
@@ -107,22 +129,22 @@ public final class WallTraversal {
                 s.climbedWallFace = false;
                 s.climbAttachY = player.getY();
                 s.climbBaselineY = s.wallRiseOriginY;
+                if (player.getY()>s.wallRiseOriginY+(s.boots.climb?5.15:3.55)) return Result.FREE;
+                if (player.getY()<s.wallRiseOriginY-1.2)
+                    s.climbBaselineY=Math.max(player.getY()-.15,s.wallRiseOriginY-2.4);
+                s.mantleLurchBlocked = false;
+                s.pro.attach(player);
                 s.phase = SlideState.Phase.CLIMBING;
+                s.coyoteSpent = true;
                 s.slideFovActive = false;
                 player.setSprinting(false);
+                MovementSounds.contact(player, s, wall);
                 if (consumeContactJump(player, s)) return Result.KICKED;
                 climbTick(player, true);
                 return Result.MOVED;
             }
         }
         return Result.FREE;
-    }
-
-    private static void playAttachSound(Player player, SlideState state, Vec2 wall) {
-        if (!wall.equals(state.soundedWall)) {
-            state.soundedWall = wall;
-            MovementSounds.wall(player, wall, true);
-        }
     }
 
     public static boolean establishServerFallingLedge(Player player, SlideState state) {
@@ -162,16 +184,48 @@ public final class WallTraversal {
     public static boolean jumpOffWall(Player player) {
         SlideState s = SlideController.state(player);
         if (!SlideConfig.WALL_ENABLED.get()) return false;
+        boolean grab = s.phase==SlideState.Phase.MANTLING
+                && s.mantleTicks < boostWindowStart() && validLedge(player,s);
         boolean turned = s.phase == SlideState.Phase.AIRBORNE && player.tickCount == s.turnKickTick
                 && !s.wantsSneak && !s.wantsBackward;
-        if (!turned && s.phase != SlideState.Phase.CLIMBING && s.phase != SlideState.Phase.HANGING) return false;
+        if (!grab && !turned && s.phase != SlideState.Phase.CLIMBING && s.phase != SlideState.Phase.HANGING) return false;
         if (player.onGround() || s.wallNormal.length() < 0.9) return false;
         if (s.phase == SlideState.Phase.HANGING ? !validLedge(player, s)
-                : !hasSupportingWall(player, s.wallNormal)) return false;
+                : !grab && !hasSupportingWall(player, s.wallNormal)) return false;
+        if (s.phase==SlideState.Phase.CLIMBING && s.wantsForward
+                && !s.boots.climb && !s.pro.endSpent && player.getY()>=s.pro.ceiling(s)-.12) {
+            // Brief, bounded lip catch at the climb cutoff. Never reset climb credit.
+            s.pro.pinUntil=player.tickCount+5;
+            s.pro.endSpent=true;
+            s.jumpQueuedUntil=-1;
+            player.setDeltaMovement(Vec3.ZERO);
+            return true;
+        }
+        if (s.boots.climb && s.phase == SlideState.Phase.CLIMBING
+                && s.climbedWallFace && s.wantsForward && !s.wantsSneak
+                && player.getDeltaMovement().y > 0
+                && SlideController.worldDirection(0, 1, player.getYRot()).dot(s.wallNormal) < -.7
+                && s.boots.wallLaunch(player,s,findLedgeTarget(player,s.wallNormal,shoulderReach(player)) != null)) {
+            s.departingWall = s.wallNormal;
+            s.wallImpact.clear();
+            s.turnKickTick = -1;
+            s.previousAirVelocity = Vec2.ZERO;
+            s.climbTicksUsed = 0;
+            s.lastJumpTick = Long.MIN_VALUE / 2;
+            detach(player);
+            CommonHooks.onLivingJump(player);
+            return true;
+        }
         double rise = player.getY() - s.climbBaselineY;
         double lower = SlideConfig.GREEN_START;
+        if (s.pro.tiredJump && s.climbAttachY-s.climbBaselineY>=.12
+                && s.climbAttachY-s.climbBaselineY<lower) lower=.24;
         double upper = Math.max(lower + 0.05, SlideConfig.GREEN_END);
         WallZone zone = ApexTraversalPhysics.zone(rise, lower, upper);
+        if (grab || !s.pro.tiredJump && player.tickCount-s.wallContactTick<=1
+                && s.climbAttachY-s.climbBaselineY<lower && s.climbAttachY>=s.climbBaselineY) zone=WallZone.MINI;
+        if (s.boots.climb && s.wantsForward && zone==WallZone.GREEN)
+            zone=WallZone.MINI;
         Vec3 previous = player.getDeltaMovement();
         Vec2 velocity = new Vec2(previous.x * 20.0, previous.z * 20.0);
         boolean fresh = (turned || s.phase == SlideState.Phase.CLIMBING)
@@ -180,12 +234,12 @@ public final class WallTraversal {
         // wall. Do not charge the same input again at the launch.
         boolean heldBrake = (turned || s.phase == SlideState.Phase.CLIMBING) && s.wallCarry.braking(s.lateralInput);
         Vec2 kicked = ApexTraversalPhysics.bounce(velocity, turned ? s.turnApproach : s.previousAirVelocity,
-                s.wallNormal, heldBrake ? 0 : s.lateralInput, s.wantsForward,
+                s.wallNormal, heldBrake ? 0 : s.lateralInput, s.wantsForward && !grab,
                 ApexTraversalPhysics.wallPush(zone, SlideConfig.WALL_KICK_SPEED), fresh);
-        s.wallExit.begin(kicked, s.wallNormal, s.lateralInput, player.tickCount);
         double vertical = ApexTraversalPhysics.wallKickY(zone, rise, lower, upper,
                 SlideConfig.JUMP_SPEED, SlideConfig.WALL_BOUNCE_MULTIPLIER,
                 previous.y * 20.0);
+        if (grab) vertical=SlideConfig.HOP_SPEED*.7;
         player.setDeltaMovement(kicked.x() * DT, vertical * DT, kicked.z() * DT);
         player.hasImpulse = true;
         s.coyoteSpent = true;
@@ -194,11 +248,16 @@ public final class WallTraversal {
         s.previousAirVelocity = Vec2.ZERO;
         s.turnKickTick = -1;
         s.wallImpact.clear();
-        s.pendingAirTurn = 0.0;
-        s.pendingAirTap = Vec2.ZERO;
+        s.mantleLurchBlocked=false;
+        s.launchSteering(player.tickCount);
+        s.precision.wallDeparture(s.wallNormal);
+        s.pro.mantleArc=false;
+        s.pro.traversalGravity=SlideConfig.GRAVITY;
         s.jumpQueuedUntil = -1;
         s.departingWall = s.wallNormal;
         detach(player);
+        s.fatigueArmed = s.advancedMovement;
+        s.fatigueLanding = -1;
         CommonHooks.onLivingJump(player);
         return true;
     }
@@ -310,6 +369,16 @@ public final class WallTraversal {
             return;
         }
         s.climbTicksUsed++;
+        if (player.tickCount<s.pro.pinUntil && s.wantsForward) {
+            player.setDeltaMovement(Vec3.ZERO);
+            return;
+        }
+        if (s.pro.pinUntil>=0 || s.pro.wallAge>=20 && !s.wantsForward) {
+            s.releasedHangWall=s.wallNormal;
+            detach(player);
+            return;
+        }
+        s.pro.wallAge++;
         // A low lip can already be reachable on attachment. Publish CLIMBING
         // for one tick so the server sees the wall contact before the ledge.
         if (tryBeginLedge(player, firstTick)) return;
@@ -322,11 +391,34 @@ public final class WallTraversal {
         double vertical = ApexTraversalPhysics.climbY(toward, player.getDeltaMovement().y * 20.0,
                 SlideConfig.value(SlideConfig.CLIMB_UP_SPEED), SlideConfig.CLIMB_DOWN_SPEED,
                 SlideConfig.CLIMB_SLIP_SPEED);
+        if (!s.wantsForward && s.lateralInput!=0) vertical=0;
+        else if (s.wantsForward && toward>.08 && toward<.98)
+            vertical *= Math.max(.15,toward);
+        if (s.lateralInput!=0 && !s.wantsForward) {
+            Vec2 axis=new Vec2(-s.wallNormal.z(),s.wallNormal.x());
+            double lateral=s.wishDirection.dot(axis);
+            double speed=sideways.dot(axis);
+            if (Math.signum(lateral)==Math.signum(speed) || Math.abs(speed)<.1)
+                sideways=axis.scale(speed+Math.copySign(Math.min(.68,Math.max(0,
+                        5.22*Math.abs(lateral)-Math.abs(speed))),lateral));
+        }
+        double remaining=s.pro.ceiling(s)-player.getY();
+        if (remaining<=.11 && vertical>0) {
+            if (s.pro.endSpent) { s.releasedHangWall=s.wallNormal; detach(player); return; }
+            s.pro.endSpent=true;
+            s.pro.topTick=player.tickCount;
+            double inherited=Math.max(0,oldMotion.y*20);
+            vertical=Math.max(vertical,Math.hypot(inherited,Math.sqrt(2*SlideConfig.GRAVITY*.65)));
+        }
         Vec3 travel = new Vec3(sideways.x() * DT, vertical * DT, sideways.z() * DT);
         player.setDeltaMovement(travel);
         player.move(MoverType.SELF, travel);
         player.calculateEntityAnimation(false);
         if (tryBeginLedge(player, firstTick)) return;
+        if (player.tickCount==s.pro.topTick) {
+            detach(player);
+            return;
+        }
         if (s.climbTicksUsed >= climbTickLimit()) {
             detach(player);
             return;
@@ -342,18 +434,25 @@ public final class WallTraversal {
         boolean fallingCatch = s.wantsForward && !s.wantsBackward && player.getDeltaMovement().y < -0.05;
         Vec3 target = findLedgeTarget(player, s.wallNormal, shoulderReach(player));
         if (target == null) return false;
-        boolean wantsMantle = s.wantsForward && !s.wantsBackward;
+        boolean avoid = s.lateralInput!=0 && !s.wantsForward;
+        if (avoid) return false;
+        boolean wantsMantle = (s.wantsForward || s.jumpWasDown)
+                && !s.wantsBackward;
         if (!fallingCatch && wantsMantle && !canMantleAtWaist(player, target, 0.0)) return false;
         if (firstTick) return true;
-        playAttachSound(player, s, s.wallNormal);
         s.mantleStart = player.position();
         s.mantleTarget = target;
         s.mantleTicks = 0;
         s.mantleBoostRequested = false;
+        s.stunUntil=0;
+        s.lastAirFallSpeed=0;
         s.slideFovActive = false;
         if (!fallingCatch && wantsMantle) {
             s.mantleFromHang = false;
             s.phase = SlideState.Phase.MANTLING;
+            if(s.precision!=null) s.precision.clearGlide();
+            s.fatigueArmed = false;
+            s.fatigueLanding = -1;
             mantleTick(player);
         } else {
             s.phase = SlideState.Phase.HANGING;
@@ -395,6 +494,9 @@ public final class WallTraversal {
             }
             s.mantleFromHang = true;
             s.phase = SlideState.Phase.MANTLING;
+            if(s.precision!=null) s.precision.clearGlide();
+            s.fatigueArmed = false;
+            s.fatigueLanding = -1;
             s.mantleStart = player.position();
             s.mantleTicks = 0;
             s.mantleBoostRequested = false;
@@ -425,6 +527,7 @@ public final class WallTraversal {
         }
 
         ++s.mantleTicks;
+        if (s.mantleTicks == 2) s.boots.grabbedLedge();
         if (!s.mantleFromHang && s.mantleTicks == Math.max(1, boostWindowStart())) s.lastLedgeCueTick = player.tickCount;
         double progress = Math.min(1.0, s.mantleTicks / (double) ticks);
         double lift = smoothStep(progress / 0.70);
@@ -445,16 +548,23 @@ public final class WallTraversal {
             player.move(MoverType.SELF, new Vec3(0, -2 * MANTLE_CLEARANCE, 0));
         }
         boolean arrived = reachedMantleTarget(player, s) && player.onGround();
+        double originalBase=s.wallRiseOriginY;
         if (arrived) {
+            s.mantleLurchBlocked = false;
             renewWallBudget(s);
         }
         Vec2 launchDirection = s.wishDirection.length() > 0.01 ? s.wishDirection : s.wallNormal.scale(-1);
-        boolean boosted = arrived && !s.mantleFromHang && s.mantleBoostRequested && SlideConfig.boostEnabled()
-                && s.mantleBoostDirection.length() > .99;
+        boolean glide = arrived && s.advancedMovement && !s.mantleFromHang && s.precision!=null
+                && player.tickCount >= s.nextBoostTick && s.precision.glide().length()>.99;
+        // Resolve both candidates once at the lip. A missed or cooling-down
+        // Superglide must not discard an independently valid crouch.
+        boolean boosted = glide || (arrived && !s.mantleFromHang && s.mantleBoostRequested && SlideConfig.boostEnabled()
+                && s.mantleBoostDirection.length() > .99);
         if (boosted) {
             // The last swept move already used this tick. Install launch velocity
             // immediately, without another move or an intervening idle snapshot.
-            launchBoost(player,s,s.mantleBoostDirection);
+            if (glide) s.wallRiseOriginY=originalBase;
+            launchBoost(player,s,glide ? s.precision.glide() : s.mantleBoostDirection,glide);
         } else if (arrived) {
             player.setDeltaMovement(Vec3.ZERO);
             player.setSprinting(false);
@@ -471,10 +581,12 @@ public final class WallTraversal {
         if (!arrived) s.nextWallAttachTick = player.tickCount + SlideConfig.WALL_REATTACH_TICKS;
     }
 
-    private static void launchBoost(Player player, SlideState s, Vec2 direction) {
-        var launch = ApexTraversalPhysics.mantleBoost(direction,
-                SlideConfig.value(SlideConfig.MANTLE_BOOST_SPEED),
-                SlideConfig.MANTLE_BOOST_RISE, SlideConfig.GRAVITY);
+    private static void launchBoost(Player player, SlideState s, Vec2 direction, boolean glide) {
+        double configured = SlideConfig.value(SlideConfig.MANTLE_BOOST_SPEED);
+        double sprint = SlideConfig.value(SlideConfig.SPRINT_SPEED);
+        var launch = ApexTraversalPhysics.mantleTakeoff(direction, glide, sprint, configured);
+        s.mantleSprintView = player.isSprinting() || player.tickCount <= s.sprintViewUntil
+                || player.tickCount - s.lastSprintTick <= 2;
         player.setDeltaMovement(launch.horizontal().x() * DT, launch.vertical() * DT, launch.horizontal().z() * DT);
         player.hasImpulse = true;
         player.setSprinting(false);
@@ -483,17 +595,30 @@ public final class WallTraversal {
         s.mantleRecoveryUntil = -1;
         s.jumpQueuedUntil = -1;
         s.landingSlideQueued = false;
-        s.pendingAirTurn = 0;
-        s.pendingAirTap = Vec2.ZERO;
+        s.resetSteering();
         s.previousAirVelocity = launch.horizontal();
-        s.nextWallAttachTick = player.tickCount + 2;
+        s.nextWallAttachTick = player.tickCount + (glide?1:2);
         s.coyoteSpent = true;
         s.lastMantleBoostTick = player.tickCount;
         s.mantleEdgeReleaseUntil = player.tickCount + MANTLE_EDGE_RELEASE_TICKS;
         s.airTicks = 0;
         s.mantleFallGraceUntil = player.tickCount + MANTLE_FALL_GRACE_TICKS;
-        s.lastJumpTick = Long.MIN_VALUE / 2;
-        player.playNotifySound(SoundEvents.AMETHYST_BLOCK_PLACE, player.getSoundSource(), 0.75F, 0.9F);
+        s.lastJumpTick = glide ? player.tickCount : Long.MIN_VALUE / 2;
+        if (glide) {
+            s.lastGlideTick = player.tickCount;
+            s.launchSteering(player.tickCount);
+            s.precision.glideDeparture(launch.horizontal().length());
+        }
+        if (s.precision != null) s.precision.clearGlide();
+        s.pro.mantleArc=true;
+        s.pro.traversalGravity=SlideConfig.AIR_GRAVITY;
+        s.pro.surfPending=!glide;
+        s.pro.highestAttach=Double.NaN;
+        s.fatigueArmed=s.advancedMovement;
+        s.fatigueLanding=-1;
+        s.mantleLurchBlocked = !glide;
+        s.nextBoostTick = player.tickCount + SlideConfig.slideCooldownTicks(s.advancedMovement);
+        MovementSounds.takeoff(player, glide);
     }
 
     private static double smoothStep(double fraction) {
@@ -534,11 +659,14 @@ public final class WallTraversal {
 
     private static void detach(Player player) {
         SlideState s = SlideController.state(player);
+        s.fatigueArmed = false;
+        s.fatigueLanding = -1;
         s.phase = SlideState.Phase.AIRBORNE;
         s.airTicks = 0;
         s.mantleTarget = Vec3.ZERO;
         s.mantleStart = Vec3.ZERO;
         s.mantleBoostRequested = false;
-        s.nextWallAttachTick = player.tickCount + SlideConfig.WALL_REATTACH_TICKS;
+        s.nextWallAttachTick = player.tickCount + (s.pro.regrabUntil>=player.tickCount
+                ? 2 : SlideConfig.WALL_REATTACH_TICKS);
     }
 }

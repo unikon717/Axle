@@ -21,8 +21,13 @@ public abstract class WorldFovMixin {
         if (Minecraft.getInstance().getCameraEntity() instanceof Player player && player.isLocalPlayer()) {
             float partialTick = delta.getGameTimeDeltaPartialTick(true);
             double multiplier = SlideFovTransition.extraMultiplier(SlideFovTransition.blend(player, partialTick));
-            double elapsed = player.tickCount - SlideController.state(player).lastMantleBoostTick + partialTick;
-            multiplier = Math.max(multiplier, 1.0 + SlideCameraMath.mantleBoostFovBonus(elapsed));
+            var state = SlideController.state(player);
+            double elapsed = player.tickCount - state.lastMantleBoostTick + partialTick;
+            boolean glide = state.lastMantleBoostTick == state.lastGlideTick;
+            multiplier = Math.max(multiplier, 1.0 + SlideCameraMath.mantleBoostFovBonus(elapsed, glide));
+            multiplier = Math.max(multiplier, 1.0 + SlideCameraMath.dashFovBonus(
+                    player.tickCount - state.lastDashTick + partialTick,
+                    player.tickCount - state.previousDashTick + partialTick));
             float weight=Minecraft.getInstance().options.getCameraType().isFirstPerson()
                     ? FirstPersonEffects.weight(player,partialTick) : 1;
             return (float)(fov * (1 + (multiplier-1)*weight));

@@ -1,7 +1,7 @@
 package dev.unikon.axle.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import dev.unikon.axle.client.OmniSprintSettings;
+import dev.unikon.axle.config.VisualConfig;
 import net.minecraft.client.player.Input;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -11,7 +11,7 @@ public abstract class SprintInputMixin {
     @ModifyReturnValue(method = "hasForwardImpulse()Z", at = @At("RETURN"))
     private boolean axle$anySprintDirection(boolean forward) {
         Input input = (Input) (Object) this;
-        return forward || OmniSprintSettings.enabled()
+        return forward || VisualConfig.omniSprintEnabled()
                 && Math.max(Math.abs(input.forwardImpulse), Math.abs(input.leftImpulse)) > 0.00001F;
     }
 }

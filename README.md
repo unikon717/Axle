@@ -1,27 +1,32 @@
 # Axle
 
-**1.1.1 Beta · Forge / NeoForge / Fabric**
+**1.2.0 Alpha 29 · Forge / NeoForge / Fabric**
 
-[下载 Axle](https://github.com/unikon717/Axle/releases/tag/v1.1.1-beta) 时请按 Minecraft 版本选择文件。1.20.1、26.3 和 26.4 使用 1.1.1，其余版本沿用 1.1.0。
+[下载 Alpha 29](https://github.com/unikon717/Axle/releases/tag/v1.2.0-alpha.29) · [更新说明](docs/1.2.0-alpha.29.md) · [上一版 Beta](https://github.com/unikon717/Axle/releases/tag/v1.1.1-beta)
 
 Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《Apex 英雄》。你可以从疾跑接滑铲跳，在空中转向，碰墙后蹬出，再借翻越加速登上下一处平台。操作沿用 Minecraft 的移动、疾跑、潜行和跳跃键，无需绑定滚轮。
 
 ## 操作
 
+[普通与高级模式](docs/advanced-movement.md)共用地面加速、跳跃、空中转向、攀爬和翻越。开启高级模式后，连跳会疲劳，可使用 Superglide，上滚前进、下滚跳跃，滑铲加速冷却从 1 秒延长至 2 秒。高级模式默认关闭。
+
 | 动作 | 操作方式 |
 | --- | --- |
-| 滑铲与滑铲跳 | 疾跑达到足够速度后按潜行。滑铲过程中按跳跃，带着当前动量离地。 |
-| 空中转向 | 在空中按住左移或右移，同时向对应方向转动视角。 |
+| 滑铲与滑铲跳 | 疾跑时按潜行，保持潜行再按跳跃。满速平地入铲约 0.25 秒后可获得起跳加速，低速入铲可提前。冷却中仍能滑铲和跳跃。 |
+| 空中转向 | 起跳后分次按方向键。初速越高，单次能保速转过的角度越小。 |
 | 蹬墙跳 | 斜向接近墙面，腾空后短暂面朝墙壁，松开前进并再次按跳跃。沿墙速度会影响离墙方向。 |
 | 攀爬和翻越 | 跳向墙面，保持前进。到达能站立的边缘后，角色会翻上平台。 |
 | 悬挂 | 抓住边缘后按前进翻上去，按潜行或后退松手。 |
 | Mantle Boost | 在普通翻越接近结束时按潜行，借势向前腾跃。 |
+| Superglide | 高级模式下，在翻越末段按跳跃，紧接着下一帧按潜行。 |
+
+四种靴子附魔可以共存。空中再次跳跃时，优先使用二段跳，随后使用 Dash。攀爬让你能贴墙上冲，跑墙让你沿墙加速。详见[操作指南](docs/advanced-movement.md)。
 
 ## 安装与设置
 
 在 [GitHub Releases](https://github.com/unikon717/Axle/releases) 下载文件名中游戏版本完全匹配的一个 JAR，移出旧版 Axle，再放进 `mods`。同一游戏版本的 NeoForge 和 Fabric 共用一个文件，1.21 只支持 NeoForge。动画资源包均为可选项。
 
-**Minecraft 1.20.1** 请使用 Java 17 和 Forge 47.4.0 或更高的 47.x 版本。客户端与服务端均安装 `axle-1.1.1-beta-mc1.20.1-forge.jar`。该文件已包含 MixinExtras。
+**Minecraft 1.20.1** 请使用 Java 17 和 Forge 47.4.0 或更高的 47.x 版本。客户端与服务端均安装 `axle-1.2.0-alpha.29-mc1.20.1-forge.jar`。该文件已包含 MixinExtras。
 
 | Minecraft | Forge / NeoForge 测试版本 | Fabric API 测试版本 | Java |
 | --- | --- | --- | --- |
@@ -36,11 +41,11 @@ Axle 是一款以惯性和动作衔接为核心的移动模组，灵感来自《
 
 Fabric 需要 Fabric Loader 0.20.1 或更高版本和对应的 Fabric API。在世界里输入 `/axle` 打开设置。Fabric 在 `config` 下使用独立的 `axle-slideconfig.properties` 和 `axle-visualconfig.properties`。多人游戏建议两端使用相同的游戏版本、加载器、Axle 版本和移动参数。Fabric 的移动配置目前需要两端自行保持一致。
 
-NeoForge 可在模组菜单中打开设置。以下示例和命令适用于 NeoForge。
+NeoForge 可在模组菜单中打开设置。以下配置示例适用于 NeoForge。
 
 - [移动参数](config-examples/axle-movement-server.toml) 控制疾跑速度、滑铲摩擦、自动跨越一格、攀墙和 Mantle Boost。
-- [客户端设置](config-examples/axle-visual-client.toml) 控制自动疾跑、镜头倾斜和滑铲视野变化。
-- 使用 `/omni status` 查看全向疾跑状态，使用 `/omni on` 或 `/omni off` 切换。
+- [客户端设置](config-examples/axle-visual-client.toml) 控制自动疾跑、全向疾跑、高级身法模式、镜头倾斜和滑铲视野变化。
+- 开启高级身法模式时会自动关闭全向疾跑，减少侧向起跳速度对 RS 的影响。如有需要，可在常用设置中重新开启。
 
 ## 从源码构建
 

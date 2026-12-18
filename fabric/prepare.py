@@ -23,6 +23,7 @@ if root.exists():
         if f.is_file(): f.unlink()
 resources.mkdir(exist_ok=True,parents=True)
 shutil.copytree(base.parent/'src/main/resources/assets',resources/'assets',dirs_exist_ok=True)
+shutil.copytree(base.parent/'src/main/resources/data',resources/'data',dirs_exist_ok=True)
 mix=json.loads((source/'resources/main/axle.mixins.json').read_text())
 mix['package']='dev.unikon.axlefab.mixin'
 mix['client']=[m for m in mix['client'] if m not in ('client.FirstPersonPoseMixin','client.EnhancedVisionSprintMixin','client.PresenceFootstepsMixin')]
@@ -68,7 +69,6 @@ for f in (source/'generated/axle/dev/unikon/axle').rglob('*.java'):
     s=f.read_text(encoding='utf8')
     s=re.sub(r'(?m)^(?:import net.neoforged.*| *@(?:SubscribeEvent|EventBusSubscriber).*)\n','',s)
     s=s.replace('net.neoforged.fml.ModList.get()', 'ModList.get()').replace('ModList.get()', 'net.fabricmc.loader.api.FabricLoader.getInstance()').replace('.isLoaded("', '.isModLoaded("')
-    s=s.replace('FMLPaths.CONFIGDIR.get()', 'net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()')
     s=s.replace('CommonHooks.onLivingJump(player);','').replace('!player.isInFluidType()', '!player.isInWater() && !player.isInLava()')
     s=s.replace('getFriction(player.level(), below, player)','getBlock().getFriction()')
     s=s.replace('state.getSoundType(level, pos, player)','state.getSoundType()')
@@ -92,7 +92,6 @@ for f in (source/'generated/axle/dev/unikon/axle').rglob('*.java'):
         s=s.replace('void sprintFov(ComputeFovModifierEvent event)', 'float sprintFov(Player player,float base)').replace('        var player = event.getPlayer();','').replace('if (!player.isLocalPlayer()) return;', 'if (!player.isLocalPlayer()) return base;').replace('        float base = event.getNewFovModifier();','').replace('event.setNewFovModifier(', 'return (')
         s=s[:s.index('    /** Only the visible')]+s[s.index('    public static void postTick'):]
         s=s.replace('PlayerTickEvent.Post event','Player player').replace('            Player player = event.getEntity();','').replace('event.getEntity()', 'player')
-        s=s[:s.index('    public static void omniCommands')]+s[s.index('    public static void leaveWorld'):]
         s=s.replace('ClientPlayerNetworkEvent.LoggingOut event','')
     if k=='SlideCameraEffects':
         s=s.replace('void apply(ViewportEvent.ComputeCameraAngles event, Player player)', 'void apply(org.joml.Quaternionf stack, Player player,float partial)').replace('event.getPartialTick()','partial').replace('event.getYaw()', 'player.getYRot()')

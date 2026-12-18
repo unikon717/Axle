@@ -78,21 +78,31 @@ public final class VisualAndSlideTest {
         check(cue.roll() > 0.0 && cue.pitch() > 0.0, "the cue is a small rotation");
         check(SlideCameraMath.ledgeCue(3.0, 3).equals(SlideCameraMath.Angles.ZERO),
                 "the cue ends at the window boundary");
-        check(SlideCameraMath.mantleBoostFovBonus(-.001) == 0.0
-                && SlideCameraMath.mantleBoostFovBonus(0) == 0.0
-                && SlideCameraMath.mantleBoostFovBonus(.001) < .000001,
+        for (int i=-20;i<=300;i++) {
+            double age=i/20.0;
+            double glide=SlideCameraMath.mantleBoostFovBonus(age,true);
+            check(glide>=0 && glide<=.12 && Math.abs(glide-1.2*SlideCameraMath.mantleBoostFovBonus(age,false))<1e-9,
+                    "glide and boost must never stack");
+        }
+        check(SlideCameraMath.mantleSprintWeight(16)==1 && SlideCameraMath.mantleSprintWeight(24)==.5
+                && SlideCameraMath.mantleSprintWeight(32)==0, "sprint baseline blends through landing");
+        check(SlideCameraMath.mantleBoostFovBonus(2,true)==.12,"glide FOV peak");
+        check(SlideCameraMath.mantleBoostFovBonus(-.001, false) == 0.0
+                && SlideCameraMath.mantleBoostFovBonus(0, false) == 0.0
+                && SlideCameraMath.mantleBoostFovBonus(.001, false) < .000001,
                 "boost launch cannot jump the field of view");
-        check(SlideCameraMath.mantleBoostFovBonus(1) == .05
-                && SlideCameraMath.mantleBoostFovBonus(2) == .10
-                && SlideCameraMath.mantleBoostFovBonus(7.5) == .05
-                && SlideCameraMath.mantleBoostFovBonus(13) == 0.0, "boost FOV eases in and out");
+        check(SlideCameraMath.mantleBoostFovBonus(1, false) == .05
+                && SlideCameraMath.mantleBoostFovBonus(2, false) == .10
+                && SlideCameraMath.mantleBoostFovBonus(15, false) == .05
+                && SlideCameraMath.mantleBoostFovBonus(13, false) > .05
+                && SlideCameraMath.mantleBoostFovBonus(26, false) == 0.0, "boost FOV eases in and out");
 
-        var phaseWeak = new SlidePhysics.SlideParameters(false,.24,.24,5.6,7.86,3.6,true,1.0);
-        var phaseStrong = new SlidePhysics.SlideParameters(false,.24,.24,5.6,7.86,3.6,true,5.0);
+        var phaseWeak = new SlidePhysics.SlideParameters(false,.24,5.6,.02,.05,1.0);
+        var phaseStrong = new SlidePhysics.SlideParameters(false,.24,5.6,.02,.05,5.0);
         for(Vec2 wish : new Vec2[]{Vec2.ZERO,new Vec2(0,1),new Vec2(1,0),new Vec2(0,-1)}) {
-            var weak=SlidePhysics.integrateSlide(new Vec2(0,7),wish,5.61,2.0,.75,1.4,2.5,.05,6,phaseWeak);
-            var strong=SlidePhysics.integrateSlide(new Vec2(0,7),wish,5.61,2.0,.75,1.4,2.5,.05,6,phaseStrong);
-            check(strong.motion().velocity().length() < weak.motion().velocity().length(),
+            var weak=SlidePhysics.integrateSlide(new Vec2(0,7),wish,5.61,2.0,.75,.05,6,phaseWeak);
+            var strong=SlidePhysics.integrateSlide(new Vec2(0,7),wish,5.61,2.0,.75,.05,6,phaseStrong);
+            check(strong.velocity().length() < weak.velocity().length(),
                   "post-window braking coefficient applies with or without direction input: "+wish);
         }
         System.out.println("FOV fade, camera lean/bob and input-independent braking: passed");

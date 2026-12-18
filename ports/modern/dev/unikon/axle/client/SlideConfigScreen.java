@@ -25,9 +25,7 @@ public final class SlideConfigScreen extends Screen {
     private boolean enabled;
     private boolean wallTraversal;
     private boolean stepUp;
-    private boolean autoSprint, omniSprint, tilt, boost, advanced;
-    private final boolean originalOmni;
-    private boolean saveError;
+    private boolean autoSprint, omniSprint, tilt, boost, advanced, advancedMovement;
     private double fov;
     private double sprintSpeed;
     private double peakMultiplier;
@@ -50,6 +48,7 @@ public final class SlideConfigScreen extends Screen {
     private Drag drag;
     private CycleButton<Boolean> stepButton, wallButton, boostButton;
     private int mantleTicks;
+    private int dashSeconds, dashSpeed;
     private int left;
     private int contentWidth;
     private int chartHeight;
@@ -62,7 +61,8 @@ public final class SlideConfigScreen extends Screen {
         wallTraversal = SlideConfig.SPEC.isLoaded() ? SlideConfig.WALL_ENABLED.get() : SlideConfig.WALL_ENABLED.getDefault();
         stepUp = SlideConfig.SPEC.isLoaded() ? SlideConfig.STEP_UP.get() : SlideConfig.STEP_UP.getDefault();
         autoSprint = VisualConfig.AUTO_SPRINT.get();
-        omniSprint = originalOmni = OmniSprintSettings.enabled();
+        advancedMovement = VisualConfig.ADVANCED_MOVEMENT.get();
+        omniSprint = VisualConfig.omniSprintEnabled();
         tilt = VisualConfig.CAMERA_TILT.get();
         boost = SlideConfig.boostEnabled();
         fov = VisualConfig.SPEC.isLoaded() ? VisualConfig.SLIDE_FOV_EXTRA.get() : VisualConfig.SLIDE_FOV_EXTRA.getDefault();
@@ -73,13 +73,15 @@ public final class SlideConfigScreen extends Screen {
         drag = originalDrag = new Drag(SlideConfig.value(SlideConfig.ENTRY_FRICTION),
                 SlideConfig.value(SlideConfig.PEAK_FRICTION), SlideConfig.value(SlideConfig.BRAKE_FRICTION));
         mantleTicks = SlideConfig.mantleTicks();
+        dashSeconds = SlideConfig.SPEC.isLoaded() ? SlideConfig.DASH_SECONDS.get() : SlideConfig.DASH_SECONDS.getDefault();
+        dashSpeed = SlideConfig.SPEC.isLoaded() ? SlideConfig.DASH_SPEED.get() : SlideConfig.DASH_SPEED.getDefault();
     }
 
     @Override
     protected void init() {
         contentWidth = Math.min(width - 20, 540);
         left = (width - contentWidth) / 2;
-        chartHeight = advanced && height >= 269 ? Math.min(125, height - 206) : 0;
+        chartHeight = advanced && height >= 292 ? Math.min(125, height - 229) : 0;
         int controlWidth = Math.min(contentWidth / 2 - 4, 200);
         int start = width / 2 - controlWidth - 2;
         int right = start + controlWidth + 4;
@@ -89,7 +91,7 @@ public final class SlideConfigScreen extends Screen {
         tab(right,controlWidth,true,"tuning");
         if (!advanced) {
             toggle(start,64,controlWidth,"autoSprint",autoSprint,visual && !net.neoforged.fml.ModList.get().isLoaded("always_sprint"),v->autoSprint=v);
-            toggle(right,64,controlWidth,"omniSprint",omniSprint,visual && OmniSprintSettings.integrated(),v->omniSprint=v);
+            var omniButton=toggle(right,64,controlWidth,"omniSprint",omniSprint,visual && VisualConfig.controlsOmniSprint(),v->omniSprint=v);
             toggle(start,87,controlWidth,"cameraTilt",tilt,visual,v->tilt=v);
             toggle(start,128,controlWidth,"enabled",enabled,local,v->{ enabled=v; updateRules(local); });
             stepButton=toggle(right,128,controlWidth,"stepUp",stepUp,local,v->stepUp=v);
@@ -97,15 +99,19 @@ public final class SlideConfigScreen extends Screen {
                     v->{ wallTraversal=v; updateRules(local); });
             boostButton=toggle(right,151,controlWidth,"mantleBoost",boost,local,v->boost=v);
             updateRules(local);
-            addFov(right,87,controlWidth,visual);
+            toggle(right,87,controlWidth,"advancedMovement",advancedMovement,visual,v->{
+                advancedMovement = v;
+                // Change the draft once. Manual overrides and cancelled edits must survive.
+                if (v && omniButton.active && omniSprint) {
+                    omniSprint = false;
+                    omniButton.setValue(false);
+                }
+            });
         } else {
             tuning(start,right,controlWidth,local && enabled);
+            addFov(start,chartHeight+164,controlWidth,visual);
         }
         var save = Button.builder(Component.translatable("gui.axle.save"), button -> {
-            if (visual && omniSprint!=originalOmni && !OmniSprintSettings.setEnabled(omniSprint)) {
-                saveError=true;
-                return;
-            }
             if (local) {
                 SlideConfig.ENABLED.set(enabled);
                 SlideConfig.WALL_ENABLED.set(wallTraversal);
@@ -121,10 +127,14 @@ public final class SlideConfigScreen extends Screen {
                     SlideConfig.BRAKE_FRICTION.set(drag.brake());
                 }
                 SlideConfig.MANTLE_TICKS.set(mantleTicks);
+                SlideConfig.DASH_SECONDS.set(dashSeconds);
+                SlideConfig.DASH_SPEED.set(dashSpeed);
                 SlideConfig.SPEC.save();
             }
             if (visual) {
                 VisualConfig.AUTO_SPRINT.set(autoSprint);
+                if (VisualConfig.controlsOmniSprint()) VisualConfig.OMNI_SPRINT.set(omniSprint);
+                VisualConfig.ADVANCED_MOVEMENT.set(advancedMovement);
                 VisualConfig.CAMERA_TILT.set(tilt);
                 VisualConfig.SLIDE_FOV_EXTRA.set(fov);
                 VisualConfig.SPEC.save();
@@ -192,6 +202,10 @@ public final class SlideConfigScreen extends Screen {
                 value -> mantleTicks = (int) value);
         addSetting(right, y + 46, controlWidth, "mantleBoostSpeed", mantleBoostSpeed, 4, 15, "speed",
                 local && wallTraversal && boost, value -> mantleBoostSpeed = value);
+        addSetting(start, y + 69, controlWidth, "dashCooldown", dashSeconds, 5, 15, "seconds", local,
+                value -> dashSeconds = (int)value);
+        addSetting(right, y + 69, controlWidth, "dashSpeed", dashSpeed, 450, 607, "hu", local,
+                value -> dashSpeed = (int)value);
     }
 
     private void addFov(int x,int y,int width,boolean visual) {
@@ -207,7 +221,7 @@ public final class SlideConfigScreen extends Screen {
 
     private void addSetting(int x, int y, int width, String key, double initial, double min,
                             double max, String unit, boolean editable, DoubleConsumer saveValue) {
-        boolean integer = key.equals("mantleTicks");
+        boolean integer = key.equals("mantleTicks") || key.startsWith("dash");
         var slider = new AbstractSliderButton(x, y, width, 20,
                 movementLabel(key, initial, unit), (initial - min) / (max - min)) {
             private double setting = initial;
@@ -231,7 +245,7 @@ public final class SlideConfigScreen extends Screen {
     private static Component movementLabel(String key, double value, String unit) {
         double display = key.equals("mantleTicks") ? value / 20.0 : value;
         return Component.translatable("gui.axle.setting." + key)
-                .append(String.format(Locale.ROOT, " %.2f", display))
+                .append(String.format(Locale.ROOT, key.startsWith("dash") ? " %.0f" : " %.2f", display))
                 .append(Component.translatable("gui.axle.unit." + unit));
     }
 
@@ -253,13 +267,17 @@ public final class SlideConfigScreen extends Screen {
         if (!advanced) {
             graphics.drawCenteredString(font,Component.translatable("gui.axle.personal"),width/2,51,BLUE);
             graphics.drawCenteredString(font,Component.translatable("gui.axle.world"),width/2,114,BLUE);
+            if (advancedMovement) {
+                String hint = !VisualConfig.controlsOmniSprint() ? "external" : omniSprint ? "on" : "off";
+                graphics.drawCenteredString(font,Component.translatable("gui.axle.rs.warning"),width/2,178,0xFFFFCB70);
+                graphics.drawCenteredString(font,Component.translatable("gui.axle.rs." + hint),width/2,190,TEXT);
+            }
         } else {
             int offset = Math.min(contentWidth / 2 - 4, 200) / 2 + 2;
             graphics.drawCenteredString(font,Component.translatable("gui.axle.ground"),width/2-offset,chartHeight+58,BLUE);
             graphics.drawCenteredString(font,Component.translatable("gui.axle.walls"),width/2+offset,chartHeight+58,BLUE);
         }
-        if (saveError) graphics.drawCenteredString(font,Component.translatable("command.axle.omni.error"),width/2,height-38,RED);
-        else if (!minecraft.isLocalServer()) graphics.drawCenteredString(font,Component.translatable("gui.axle.locked"),width/2,height-38,SUBTLE);
+        if (!minecraft.isLocalServer()) graphics.drawCenteredString(font,Component.translatable("gui.axle.locked"),width/2,height-38,SUBTLE);
     }
 
     private void drawPreview(GuiGraphics graphics) {
@@ -272,10 +290,9 @@ public final class SlideConfigScreen extends Screen {
 
         double sprint = sprintSpeed;
         double multiplier = peakMultiplier;
-        double window = SlideConfig.PEAK_WINDOW_TICKS / 20.0;
-        var params = new SlideCurvePreview.Parameters(sprint, multiplier, SlideConfig.ENTRY_DURATION,
-                SlideConfig.ENTRY_CURVE_EXPONENT, window, drag.peak(), drag.brake(),
-                SlideConfig.END_SPEED, drag.entry(), SlideConfig.STOP_SPEED);
+        double window = dev.unikon.axle.physics.SlidePhysics.SLIDE_UNLOCK;
+        var params = new SlideCurvePreview.Parameters(sprint, multiplier, drag.entry(),
+                drag.peak(), drag.brake(), SlideConfig.END_SPEED);
         double total = params.totalDuration();
         double maxSpeed = Math.max(0.1, params.peak() * 1.1);
         int leftAxis = x + 15;
@@ -291,13 +308,13 @@ public final class SlideConfigScreen extends Screen {
         }
         double[] speeds = cachedCurveSamples;
         int prevX = leftAxis;
-        int prevY = bottomAxis - (int) Math.round(sprint / maxSpeed * (bottomAxis - topAxis));
+        int prevY = bottomAxis - (int) Math.round(speeds[0] / maxSpeed * (bottomAxis - topAxis));
         for (int n = 1; n <= count; n++) {
             double t = total * n / count;
             double speed = speeds[n];
             int nextX = leftAxis + (rightAxis - leftAxis) * n / count;
             int nextY = bottomAxis - (int) Math.round(speed / maxSpeed * (bottomAxis - topAxis));
-            int color = SlideCurvePreview.phaseAt(t, params) == SlideCurvePreview.Phase.JUMP_WINDOW ? BLUE : RED;
+            int color = SlideCurvePreview.ready(t, speed, params) ? BLUE : RED;
             line(graphics, prevX, prevY, nextX, nextY, color);
             prevX = nextX;
             prevY = nextY;

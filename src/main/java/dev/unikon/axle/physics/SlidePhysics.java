@@ -46,16 +46,6 @@ public final class SlidePhysics {
         return (up ? 1 : 0) | (down ? 2 : 0) | (left ? 4 : 0) | (right ? 8 : 0);
     }
 
-    public static Vec2 airTapImpulse(int previousMask, int currentMask, double yawDegrees) {
-        int taps = currentMask & ~previousMask;
-        int forward = (taps & 1) - ((taps >> 1) & 1);
-        int sideways = ((taps >> 2) & 1) - ((taps >> 3) & 1);
-        if (forward == 0 && sideways == 0) return Vec2.ZERO;
-        double yaw = Math.toRadians(yawDegrees);
-        return new Vec2(sideways * Math.cos(yaw) - forward * Math.sin(yaw),
-                sideways * Math.sin(yaw) + forward * Math.cos(yaw)).scale(0.28);
-    }
-
     public static double airSteerAngle(int keys, double yawDelta) {
         boolean left = (keys & 4) != 0;
         boolean right = (keys & 8) != 0;
@@ -73,11 +63,9 @@ public final class SlidePhysics {
                 velocity.x() * sin + velocity.z() * cos);
     }
 
-    /** Ordinary airborne motion carries its direction and loses a little speed each tick. */
+    /** Gravity is vertical. Movement input and collisions can still change horizontal velocity. */
     public static Step coastInAir(Vec2 velocity, double dt) {
-        double retention = Math.pow(0.985, dt * 20.0);
-        Vec2 end = velocity.scale(retention);
-        return new Step(end, velocity.plus(end).scale(0.5 * dt));
+        return new Step(velocity, velocity.scale(dt));
     }
 
     /** Add an independent horizontal force over the same tick as the base movement. */
@@ -86,52 +74,51 @@ public final class SlidePhysics {
         return new Step(movement.velocity().plus(speedGain), movement.displacement().plus(speedGain.scale(0.5 * dt)));
     }
 
-    /** One slide's entry target plus independent speed-based braking friction. */
-    public record SlideParameters(boolean entering, double entryElapsed, double entryDuration,
-                                  double entryStartSpeed, double peakSpeed, double entryExponent,
-                                  boolean braking, double brakeFriction) {}
+    // Wiki timing and speed ratios, normalized to configured sprint. The
+    // curve and horizontal jump bonus below are Axle fits, not engine code.
+    public static final double SLIDE_UNLOCK = .24;
+    private static final double DECAY_KNEE = .21;
 
-    public record SlideStep(Step motion, double entryElapsed) {}
+    public record SlideParameters(boolean boosted, double age, double sprint,
+                                  double entryDrag, double coastDrag, double brakeDrag) {}
 
-    /** Leaving the surface releases the unused portion of the normal entry boost. */
-    private static final double ENTRY_SPEED_SHARE = 0.65;
-    private static final double ENTRY_IMPULSE_SECONDS = 0.05;
-
-    public static Vec2 startSlideEntry(Vec2 velocity, double cap) {
-        return entryBoost(velocity, Math.max(0.0, cap * ENTRY_SPEED_SHARE - velocity.length()), cap);
+    /** The boost adds to the incoming velocity, but never multiplies a dash.
+     * The configured multiplier bounds new speed, never inherited momentum. */
+    public static double entrySpeed(double incoming, double sprint, double multiplier) {
+        if (incoming <= 0 || sprint <= 0 || multiplier <= 1) return incoming;
+        double scale = (multiplier - 1) / .6;
+        double ceiling = sprint * (1 + scale * (460.0 / 299 - 1));
+        return Math.max(incoming, Math.min(ceiling, incoming + sprint * (172.5 / 299) * scale));
     }
 
-    private static double remainingEntryBoost(double incomingSpeed, double cap) {
-        return Math.max(0.0, cap - Math.max(incomingSpeed, cap * ENTRY_SPEED_SHARE));
+    public static boolean jumpReady(boolean boosted, double speed, double age, double sprint) {
+        return boosted && speed > 0 && (age >= SLIDE_UNLOCK || speed < sprint * (350.0 / 299));
     }
 
-    /** Resume the same acceleration curve by speed. Negative means below its entry band. */
-    public static double resumeSlideElapsed(double speed, double incomingSpeed, double peak,
-                                            double duration, double exponent) {
-        double floor = Math.max(incomingSpeed, peak * ENTRY_SPEED_SHARE);
-        if (speed < floor) return -1.0;
-        if (speed >= peak * 0.98 || floor >= peak) return duration;
-        double progress = (speed - floor) / (peak - floor);
-        double time = 1.0 - Math.pow(1.0 - progress, 1.0 / exponent);
-        return Math.min(duration, ENTRY_IMPULSE_SECONDS + Math.max(0.0, duration - ENTRY_IMPULSE_SECONDS) * time);
+    /** A mistimed press still jumps. The additional horizontal impulse follows
+     * momentum, never camera yaw. A late jump cannot revive a stalled slide. */
+    public static Vec2 slideTakeoff(Vec2 velocity, boolean boosted, double age,
+                                    double sprint, double multiplier) {
+        return slideTakeoff(velocity,boosted,age,sprint,multiplier,0);
     }
 
-    public static double slideRampProgress(double elapsed, double duration, double exponent) {
-        if (elapsed <= 0.0) return 0.0;
-        if (elapsed >= duration - 1.0e-9) return 1.0;
-        return easeOut((elapsed - ENTRY_IMPULSE_SECONDS) / (duration - ENTRY_IMPULSE_SECONDS), exponent);
+    /** The first 4% above the slide threshold is the short entry window. */
+    public static boolean skipEntry(double incoming, double sprint) {
+        double threshold = sprint * (200.0 / 299);
+        return sprint > 0 && incoming >= threshold && incoming <= threshold * 1.04;
     }
 
-    public static Vec2 finishEdgeSlideEntry(Vec2 velocity, double startSpeed, double cap,
-                                            double elapsed, double duration, double exponent) {
-        double remaining = remainingEntryBoost(startSpeed, cap)
-                * (1.0 - slideRampProgress(elapsed, duration, exponent));
-        return capSpeed(velocity.plus(velocity.normalized().scale(remaining)), cap);
-    }
-
-    /** Restore full ground friction across the first few running ticks after a momentum landing. */
-    public static double landingFrictionScale(long ticksSinceLanding) {
-        return Math.clamp(ticksSinceLanding * 0.25, 0.25, 1.0);
+    /** A short boosted slide can jump on its first tick. The speed before
+     * the slide impulse determines eligibility, independent of held items. */
+    public static Vec2 slideTakeoff(Vec2 velocity, boolean boosted, double age,
+                                    double sprint, double multiplier, double entrySpeed) {
+        double speed = velocity.length();
+        boolean skip = boosted && age > 0 && age <= .05 && skipEntry(entrySpeed,sprint);
+        if (multiplier <= 1 || !(skip || jumpReady(boosted, speed, age, sprint))) return velocity;
+        double scale = (multiplier - 1) / .6;
+        double extra = Math.min(speed, sprint) * (125.0 / 299) * scale;
+        double cap = sprint * (1 + (475.0 / 299 - 1) * scale);
+        return entryBoost(velocity, extra, cap);
     }
 
     /** Applies speed-proportional friction, with a low-speed braking floor. */
@@ -193,6 +180,29 @@ public final class SlidePhysics {
         return motion.result();
     }
 
+    /** A cut can spend existing momentum, but may not stack a full lateral
+     * sprint on top of it. Friction still acts on inherited excess speed. */
+    public static Step groundMotion(Vec2 velocity, Vec2 wish, double target, double acceleration,
+                                    double friction, double stopSpeed, double dt, int substeps) {
+        HorizontalIntegrator motion = new HorizontalIntegrator(velocity);
+        double h = dt / substeps;
+        for (int i = 0; i < substeps; i++) {
+            motion.ground(wish, target, acceleration, friction, stopSpeed, h);
+            motion.advance(h);
+        }
+        return motion.result();
+    }
+
+    /** A press that coincides with jumping uses the unused fraction of the
+     * first grounded step. Tiny residual velocity must not erase the launch. */
+    public static Step startJump(Vec2 velocity, Step fromRest, double dt) {
+        double first = fromRest.velocity().length();
+        double share = first > 0 ? Math.max(0, 1-velocity.length()/first) : 0;
+        if (share == 0) return coastInAir(velocity, dt);
+        return new Step(velocity.plus(fromRest.velocity().scale(share)),
+                velocity.scale(dt).plus(fromRest.displacement().scale(share)));
+    }
+
     /** A hop chain is determined by takeoff and landing history, NOT the
      * current sliding pose. Otherwise every landing slide followed by Jump
      * looks like a new first slide jump and bypasses the speed limit.
@@ -243,78 +253,39 @@ public final class SlidePhysics {
         return motion.result();
     }
 
-    /** The slide's acceleration target uses this slide's incoming horizontal
-     * speed, not a global sprint-derived cap or a special high-speed formula. */
-    public static double slideTargetSpeed(double entryHorizontalSpeed, double multiplier) {
-        return entryHorizontalSpeed * multiplier;
+    /** Fit the first 210 ms to the wiki's ~110 ms (walking start) and
+     * ~210 ms (full sprint) crossings. Integrate the increasing drag over
+     * each substep, then blend into the S21-style constant + linear coast.
+     * No source of horizontal energy here, including when steering. */
+    static double coastSpeed(double speed, double time, double dt, SlideParameters phase) {
+        double early = phase.boosted() ? Math.clamp(DECAY_KNEE - time, 0, dt) : 0;
+        if (early > 0) {
+            speed *= Math.exp(-6.20 * (phase.entryDrag() / .02) * early * (2 * time + early));
+        }
+        double late = dt - early;
+        if (late > 0) {
+            double drag = phase.sprint() * (98.9 / 299) * (phase.brakeDrag() / .60)
+                    + .3556 * speed * (phase.coastDrag() / .05);
+            speed = Math.max(0, speed - drag * late);
+        }
+        return speed;
     }
 
-    /**
-     * Ease-out quadratic acceleration: velocity rises quickly at first and
-     * approaches the target gently. The curve is evaluated at substep times,
-     * so 0.24 s does not need to be rounded to a 20 Hz tick boundary.
-     */
-    public static double easeOut(double progress) {
-        return easeOut(progress, 2.0);
-    }
-
-    public static double easeOut(double progress, double exponent) {
-        double t = Math.clamp(progress, 0.0, 1.0);
-        return 1.0 - Math.pow(1.0 - t, exponent);
-    }
-
-    /** A higher exponent delays braking force until later in the slide. */
-    public static double easeIn(double progress) {
-        return easeIn(progress, 2.0);
-    }
-
-    public static double easeIn(double progress, double exponent) {
-        double t = Math.clamp(progress, 0.0, 1.0);
-        return Math.pow(t, exponent);
-    }
-
-    /**
-     * Integrates the three slide phases without teleporting velocity:
-     * an eased acceleration ramp, a low-drag jump window, then independent
-     * speed-proportional braking regardless of movement input.
-     *
-     * The incoming horizontal vector determines slide direction. Mouse look
-     * alone does not rotate momentum; jumping is resolved separately and can
-     * inherit the current horizontal speed without a ground cap.
-     */
-    public static SlideStep integrateSlide(Vec2 velocity, Vec2 wishDirection,
-                                           double wishSpeed, double acceleration, double projectionCap,
-                                           double friction, double stopSpeed, double dt, int substeps,
-                                           SlideParameters phase) {
+    public static Step integrateSlide(Vec2 velocity, Vec2 wishDirection, double wishSpeed,
+                                      double acceleration, double projectionCap, double dt,
+                                      int substeps, SlideParameters phase) {
         double h = dt / substeps;
-        double entryTime = phase.entryElapsed();
         HorizontalIntegrator motion = new HorizontalIntegrator(velocity);
-        // One per-slide ceiling; higher entry speed always yields a higher ceiling.
         for (int i = 0; i < substeps; i++) {
-            double startingSpeed = motion.speed();
-            if (phase.entering() && entryTime < phase.entryDuration() - 1.0e-9) {
-                motion.friction(friction, stopSpeed, h);
+            double budget = coastSpeed(motion.speed(), phase.age() + i * h, h, phase);
+            motion.cap(budget);
+            if (wishSpeed > 0 && budget > 0) {
                 motion.accelerate(wishDirection, wishSpeed, projectionCap, acceleration, h);
-                double nextTime = Math.min(phase.entryDuration(), entryTime + h);
-                double boost = remainingEntryBoost(phase.entryStartSpeed(), phase.peakSpeed())
-                        * (slideRampProgress(nextTime, phase.entryDuration(), phase.entryExponent())
-                                - slideRampProgress(entryTime, phase.entryDuration(), phase.entryExponent()));
-                // Accelerate along the existing velocity instead of overwriting it.
-                motion.addAlongMotion(boost, wishDirection);
-                // A successful entry ramp does not brake the slide to below its
-                // pre-substep speed, though friction still reduces its gain.
-                motion.preserveMinimumSpeed(startingSpeed);
-                entryTime = nextTime;
-            } else if (!phase.entering()) {
-                motion.friction(phase.braking() ? phase.brakeFriction() : friction, stopSpeed, h);
-                motion.accelerate(wishDirection, wishSpeed, projectionCap, acceleration, h);
+                motion.cap(budget);
             }
-            // During the fractional final ramp substep the acquired velocity is
-            // preserved. The jump window begins on the following game tick.
-            motion.cap(phase.peakSpeed());
             motion.advance(h);
         }
-        return new SlideStep(motion.result(), entryTime);
+        return motion.result();
     }
 
     /** The jump velocity composes slide momentum horizontally with the ordinary
@@ -339,35 +310,26 @@ public final class SlidePhysics {
         return velocity.scale(1.0 - loss / speed);
     }
 
-    /** Cover one normal 20 Hz jump. Landing ends carry even if the player then
-     * walks off a ledge. Wall actions clear lastJumpTick and keep their own drag. */
+    /** Use jump gravity for one normal arc. A later drop uses fall gravity. */
     public static boolean inJumpFlight(long jumpTick, long landingTick, long tick) {
-        return jumpTick >= 0 && jumpTick > landingTick && tick >= jumpTick && tick - jumpTick < 11;
-    }
-
-    /** A matching strafe turns the existing horizontal vector. No target-speed
-     * projection or tap impulse on top of it, even when the player re-presses W. */
-    public static Vec2 steerAir(Vec2 velocity, double angle, Vec2 tap, double sprintSpeed) {
-        if (angle != 0.0 && velocity.length() > 1.0e-8) return rotateHorizontal(velocity, angle);
-        if (tap.equals(Vec2.ZERO)) return velocity;
-        return jumpTap(velocity, tap, sprintSpeed);
-    }
-
-    public static Step airMotion(Vec2 velocity, double dt, boolean jumpFlight, boolean strafing) {
-        if (!jumpFlight && !strafing) return coastInAir(velocity, dt);
-        return new Step(velocity, velocity.scale(dt));
-    }
-
-    /** Keep directional taps without allowing repeated presses to stack speed.
-     * Use the live vector, so neither impacts nor outside impulses are undone. */
-    public static Vec2 jumpTap(Vec2 velocity, Vec2 tap, double sprintSpeed) {
-        return capSpeed(velocity.plus(tap), Math.max(velocity.length(), sprintSpeed));
+        return jumpTick >= 0 && jumpTick > landingTick && tick >= jumpTick && tick - jumpTick < 15;
     }
 
     /** Caps newly created motion; preserving inherited speed is the caller's responsibility. */
     public static Vec2 capSpeed(Vec2 velocity, double cap) {
         double speed = velocity.length();
         return speed > cap ? velocity.scale(cap / speed) : velocity;
+    }
+
+    /** Only slope gains use the 499 hu/s target. Base sprint represents 299 hu/s. */
+    public static double downhillLimit(double baseSprint) {
+        return baseSprint * (499.0 / 299.0);
+    }
+
+    public static double downhillEdgeAcceleration(double speed, double baseSprint,
+                                                  double acceleration, double duration) {
+        double available = Math.max(0.0, downhillLimit(baseSprint) - speed);
+        return Math.min(acceleration, available / duration);
     }
 
     /**

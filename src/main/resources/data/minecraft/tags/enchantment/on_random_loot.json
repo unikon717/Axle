@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "axle:dash",
+    "axle:wall_run",
+    "axle:double_jump",
+    "axle:climb"
+  ]
+}

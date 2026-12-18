@@ -3,7 +3,6 @@ package dev.unikon.axle.mixin.client;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import dev.unikon.axle.client.OmniSprintSettings;
 import dev.unikon.axle.config.VisualConfig;
 import dev.unikon.axle.client.TaczSprintGate;
 import dev.unikon.axle.compat.TaczReloadState;

@@ -57,7 +57,7 @@ public final class SlideCameraEffects {
         var vel = player.getDeltaMovement();
         SlideCameraMath.Angles lean = SlideCameraMath.slideLean(
                 new Vec2(vel.x * 20.0, vel.z * 20.0), event.getYaw(), state.lateralInput, state.sliding());
-        roll = SlideCameraMath.approach(roll, lean.roll(), dt, 0.12);
+        roll = SlideCameraMath.approach(roll, lean.roll() + state.boots.cameraRoll(), dt, 0.12);
         pitch = SlideCameraMath.approach(pitch, lean.pitch(), dt, 0.12);
         var ledgeCue = state.phase == SlideState.Phase.HANGING || state.phase == SlideState.Phase.MANTLING
                 ? SlideCameraMath.ledgeCue(player.tickCount - state.lastLedgeCueTick + event.getPartialTick(),

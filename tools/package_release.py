@@ -22,6 +22,12 @@ for mc in sys.argv[1:] or "1.21 1.21.1 1.21.11 26.1.2 26.2 26.3 26.4".split():
                 elif name in files and files[name]!=data:raise ValueError('conflicting resource '+name)
                 files[name]=data
     assert not any(n.startswith(('trial/', 'qaentry/')) or n.endswith('.jar') for n in files)
+    # Reject stale loader classes even when an old build directory is reused.
+    for path in files:
+        if path.startswith('dev/unikon/axlefab/') and path.endswith('.class'):
+            java = path[:-6].split('$')[0] + '.java'
+            if not (root/'fabric/build'/mc/'port/java'/java).is_file():
+                raise ValueError('orphaned Fabric class: '+path)
     with zipfile.ZipFile(target,'w') as out:
         for n in sorted(files,key=lambda k:(k!='META-INF/MANIFEST.MF',k)):
             out.writestr(zipfile.ZipInfo(n,(2026,1,1,0,0,0)),files[n],compress_type=zipfile.ZIP_DEFLATED)

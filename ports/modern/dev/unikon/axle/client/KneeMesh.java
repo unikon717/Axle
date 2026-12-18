@@ -54,12 +54,21 @@ public final class KneeMesh {
             if (upper.size()>=3 && lower.size()>=3) for(int j=0;j<upper.size();j++) {
                 V va=upper.get(j), vb=upper.get((j+1)%upper.size());
                 if(Math.abs(va.y-joint)<1e-6F && Math.abs(vb.y-joint)<1e-6F) {
-                    seam.add(va); seam.add(vb); break;
+                    // A constant V on an exact texel boundary flickers between
+                    // the transparent trouser row and the top edge of a boot.
+                    // Sample just inside the lower half on this bridge only.
+                    float inside=0;
+                    for (V vertex:lower) inside+=vertex.v;
+                    inside/=lower.size();
+                    seam.add(inset(va,inside)); seam.add(inset(vb,inside)); break;
                 }
             }
             faces.add(new Face(upper,lower,seam));
         }
         return faces;
+    }
+    private static V inset(V vertex,float inside) {
+        return new V(vertex.x,vertex.y,vertex.z,vertex.u,vertex.v+(inside-vertex.v)*.09F);
     }
     private static List<V> clip(List<V> polygon, boolean upper, float joint) {
         List<V> result=new ArrayList<>();
